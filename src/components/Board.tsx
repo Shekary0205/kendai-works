@@ -1123,7 +1123,7 @@ export function Board({
                     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <b className="kw-ellip" style={{ fontSize: 16 }}>{p.title}</b>
                       {p.content && (
-                        <span style={{ fontSize: 14, color: '#414856', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.content}</span>
+                        <span style={{ fontSize: 14, color: 'var(--kw-ink3, #414856)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.content}</span>
                       )}
                     </div>
                     {thumbUrl ? (

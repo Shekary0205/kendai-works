@@ -19,7 +19,7 @@
 import { projectId } from './supabase/info';
 import { authedFetch } from './authedFetch';
 
-export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'aero' | 'win98' | 'kira8bit' | 'haijinja' | 'kpal' | 'touryu' | 'gakuyu';
+export type ThemeId = 'default' | 'forest' | 'sakura' | 'umi' | 'aero' | 'win98' | 'kira8bit' | 'haijinja' | 'kpal' | 'touryu' | 'gakuyu' | 'neon';
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -64,6 +64,9 @@ export interface ThemeDefinition {
    */
   stylesheets?: string[];
 }
+
+/** ゆるっとIT部の団体ID (organization_members.organization_id)。Edge Function 側の RESTRICTED_THEME_ORGS.neon と一致させること */
+const YURUTTO_IT_ORG_ID = 'org-10e5c455';
 
 export const THEMES: ThemeDefinition[] = [
   {
@@ -160,6 +163,19 @@ export const THEMES: ThemeDefinition[] = [
     requiredOrganizationNames: ['学友会執行部', '学友会'],
     restrictedLabel: '学友会限定',
     previewImage: '/themes/gakuyu-oni.png',
+  },
+  {
+    // 夜のネオン街のサイバーパンク (初めての暗いテーマ)。配色/背景は themes.css、部品の見た目は styles/kw-themes.css、
+    // 書体 (Oxanium + M PLUS 1) は public/fonts/neon-fonts.css (テーマ適用時だけ <link> で読み込む。index.html の起動スクリプトも同じ URL)
+    id: 'neon',
+    name: 'チカチカネオン',
+    colors: { primary: '#2de2ff', secondary: '#ff3d9a', accent: '#f5e663', soft: '#dff8ff' },
+    themeColor: '#060914',
+    requiredOrganizationIds: [YURUTTO_IT_ORG_ID],
+    requiredOrganizationNames: ['ゆるっとIT部', 'ゆるっとIT部(サークル)', 'ゆるっとIT'],
+    restrictedLabel: 'ゆるっとIT部限定',
+    previewImage: '/themes/neon-preview.png',
+    stylesheets: ['/fonts/neon-fonts.css'],
   },
 ];
 

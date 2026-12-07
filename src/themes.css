@@ -288,6 +288,50 @@
   --theme-bg-position: right 10px bottom 64px, 0 0, left bottom;
 }
 
+/* --- チカチカネオン (ゆるっとIT部限定): 夜のネオン街。初めての暗いテーマ ---
+   主役のネオン = 水色 (blue-*)、相方 = ピンク (purple-*)。部品の見た目は src/styles/kw-themes.css。
+   背景は下から: 夜空のグラデーション / 方眼 / 上と下のネオンのにじみ / 街並み (public/themes/neon-city.svg) / 走査線 */
+:root[data-theme="neon"] {
+  color-scheme: dark;
+  --color-blue-50: #12263a;
+  --color-blue-100: #16324a;
+  --color-blue-200: #1d4a66;
+  --color-blue-300: #2a7a99;
+  --color-blue-400: #2bc4e0;
+  --color-blue-500: #2de2ff;
+  --color-blue-600: #2de2ff;
+  --color-blue-700: #6eeaff;
+  --color-blue-800: #a6f2ff;
+  --color-blue-900: #d4f9ff;
+
+  --color-indigo-50: #1a1530;
+  --color-indigo-100: #241a44;
+  --color-indigo-300: #7a5cff;
+  --color-indigo-500: #8f6bff;
+  --color-indigo-600: #a585ff;
+  --color-indigo-700: #c0a8ff;
+
+  --color-purple-50: #2a1029;
+  --color-purple-100: #3d1439;
+  --color-purple-500: #ff3d9a;
+  --color-purple-600: #ff3d9a;
+  --color-purple-700: #ff73b5;
+
+  --color-gray-50: #060914;
+
+  --theme-bg-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px),
+    url("/themes/neon-city.svg"),
+    radial-gradient(120% 60% at 50% 100%, rgba(255, 61, 154, .30), transparent 62%),
+    radial-gradient(90% 50% at 100% 0%, rgba(45, 226, 255, .20), transparent 60%),
+    linear-gradient(rgba(45, 226, 255, .06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(45, 226, 255, .06) 1px, transparent 1px),
+    linear-gradient(180deg, #060914 0%, #0a1022 100%);
+  --theme-bg-repeat: repeat, repeat-x, no-repeat, no-repeat, repeat, repeat, no-repeat;
+  --theme-bg-size: auto, auto min(74vh, 720px), 100% 100%, 100% 100%, 44px 44px, 44px 44px, 100% 100%;
+  --theme-bg-position: 0 0, center bottom, 0 0, 0 0, center top, center top, 0 0;
+}
+
 /* --- 学友会執行部: 黒を基調としたシックな配色。学友会の「鬼」をシンボルに --- */
 :root[data-theme="gakuyu"] {
   /* プライマリ: 漆黒〜チャコール (ボタン・アクティブ状態・ブランドグラデーションが黒になる) */

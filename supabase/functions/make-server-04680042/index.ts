@@ -13517,7 +13517,7 @@ app.put("/make-server-04680042/notification-preferences", async (c) => {
 // 着せ替えテーマ (ユーザー × 団体ごとの設定。団体メンバー全員には影響しない)
 // 例) 同じユーザーでも「藤龍祭」と「KPAL」で別々のテーマを選べる。
 // フロントの src/utils/theme.ts の ThemeId と一致させること
-const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'aero', 'win98', 'kira8bit', 'haijinja', 'kpal', 'touryu', 'gakuyu'];
+const USER_THEME_IDS = ['default', 'forest', 'sakura', 'umi', 'aero', 'win98', 'kira8bit', 'haijinja', 'kpal', 'touryu', 'gakuyu', 'neon'];
 
 // 団体専用テーマ: テーマID → 選択に必要な団体ID (いずれかに所属していればOK)
 // フロントの src/utils/theme.ts の requiredOrganizationIds と一致させること
@@ -13526,6 +13526,7 @@ const RESTRICTED_THEME_ORGS: Record<string, string[]> = {
   kpal: ['org-004'],   // KPAL
   touryu: ['org-002'], // 藤龍祭実行委員会
   gakuyu: ['org-001'], // 学友会執行部
+  neon: ['org-10e5c455'], // ゆるっとIT部(サークル) (チカチカネオン)
 };
 
 // 団体専用テーマの別判定: プロフィール設定「所属団体 > 団体を追加」で登録した団体名
@@ -13535,6 +13536,7 @@ const RESTRICTED_THEME_ORG_NAMES: Record<string, string[]> = {
   kpal: ['KPAL', 'ケーパル'],
   touryu: ['藤龍祭実行委員会', '藤龍祭', '藤龍祭実行委員'],
   gakuyu: ['学友会執行部', '学友会'],
+  neon: ['ゆるっとIT部', 'ゆるっとIT部(サークル)', 'ゆるっとIT'],
 };
 
 // 団体名の比較用正規化 (空白除去・全角英数→半角・小文字化)。フロント側と同じロジック

@@ -40,14 +40,15 @@
       (function () {
         try {
           var t = localStorage.getItem('kendai-theme');
-          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'aero' || t === 'win98' || t === 'kira8bit' || t === 'haijinja' || t === 'kpal' || t === 'touryu' || t === 'gakuyu') {
+          if (t === 'forest' || t === 'sakura' || t === 'umi' || t === 'aero' || t === 'win98' || t === 'kira8bit' || t === 'haijinja' || t === 'kpal' || t === 'touryu' || t === 'gakuyu' || t === 'neon') {
             document.documentElement.setAttribute('data-theme', t);
           }
           // テーマ専用の追加スタイルシート (ピクセルフォント / 明朝体) を JS 読み込み前から取得開始
           // (src/utils/theme.ts の THEMES[].stylesheets と同じ URL にすること)
           var sheet = t === 'kira8bit' ? '/fonts/pixel-fonts.css'
                     : t === 'haijinja' ? '/fonts/mincho-fonts.css'
-                    : t === 'aero' ? '/fonts/aero-fonts.css' : null;
+                    : t === 'aero' ? '/fonts/aero-fonts.css'
+                    : t === 'neon' ? '/fonts/neon-fonts.css' : null;
           if (sheet) {
             var l = document.createElement('link');
             l.rel = 'stylesheet';
@@ -166,6 +167,25 @@
         font-family: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
         color: #2a251e;
         letter-spacing: 0.14em;
+      }
+      :root[data-theme="neon"] {
+        --splash-bg: url(/themes/neon-city.svg) center bottom / auto min(74vh, 720px) repeat-x, radial-gradient(120% 60% at 50% 100%, rgba(255, 61, 154, .3), transparent 62%), linear-gradient(180deg, #060914 0%, #0a1022 100%);
+        --splash-logo-bg: #0f1629;
+        --splash-logo-fg: #2de2ff;
+        --splash-accent: 45, 226, 255;
+      }
+      /* チカチカネオン: ロゴはネオン管の光、タイトルは近未来書体 (フォント CSS は上の起動スクリプトが先に挿入済み) */
+      :root[data-theme="neon"] #initial-splash .splash-logo {
+        border-radius: 6px 22px 6px 22px;
+        box-shadow: 0 0 0 1px rgba(45, 226, 255, .6), 0 0 32px -4px rgba(45, 226, 255, .7);
+        text-shadow: 0 0 14px rgba(45, 226, 255, .9);
+        font-family: "Oxanium", "M PLUS 1", sans-serif;
+      }
+      :root[data-theme="neon"] #initial-splash .splash-title {
+        font-family: "Oxanium", "M PLUS 1", sans-serif;
+        color: #eaf3ff;
+        letter-spacing: 0.1em;
+        text-shadow: 0 0 6px #060914, 0 0 16px rgba(45, 226, 255, .6);
       }
       html, body {
         margin: 0;
