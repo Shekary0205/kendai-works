@@ -290,9 +290,13 @@
 
 /* --- チカチカネオン (ゆるっとIT部限定): 夜のネオン街。初めての暗いテーマ ---
    主役のネオン = 水色 (blue-*)、相方 = ピンク (purple-*)。部品の見た目は src/styles/kw-themes.css。
-   背景は下から: 夜空のグラデーション / 方眼 / 上と下のネオンのにじみ / 街並み (public/themes/neon-city.svg) / 走査線 */
+   背景は下から: 夜空のグラデーション / 方眼 / 上と下のネオンのにじみ / 街並み / 走査線
+   街並み (public/themes/neon-city.svg) は窓あかり・塔の灯り・ネオン・サーチライト・空を横切る光が動く。
+   端末で「視差効果を減らす(動きを減らす)」を選んでいる人には、動かない版 (neon-city-still.svg) を出す。
+   どちらも生成スクリプト: /mnt/project-files/design/cyber-theme/proto/build3.js */
 :root[data-theme="neon"] {
   color-scheme: dark;
+  --nn-city: url("/themes/neon-city.svg");
   --color-blue-50: #12263a;
   --color-blue-100: #16324a;
   --color-blue-200: #1d4a66;
@@ -321,7 +325,7 @@
 
   --theme-bg-image:
     repeating-linear-gradient(0deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px),
-    url("/themes/neon-city.svg"),
+    var(--nn-city),
     radial-gradient(120% 60% at 50% 100%, rgba(255, 61, 154, .30), transparent 62%),
     radial-gradient(90% 50% at 100% 0%, rgba(45, 226, 255, .20), transparent 60%),
     linear-gradient(rgba(45, 226, 255, .06) 1px, transparent 1px),
@@ -330,6 +334,10 @@
   --theme-bg-repeat: repeat, repeat-x, no-repeat, no-repeat, repeat, repeat, no-repeat;
   --theme-bg-size: auto, auto min(74vh, 720px), 100% 100%, 100% 100%, 44px 44px, 44px 44px, 100% 100%;
   --theme-bg-position: 0 0, center bottom, 0 0, 0 0, center top, center top, 0 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="neon"] { --nn-city: url("/themes/neon-city-still.svg"); }
 }
 
 /* --- 学友会執行部: 黒を基調としたシックな配色。学友会の「鬼」をシンボルに --- */
