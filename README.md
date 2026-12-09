@@ -14,6 +14,10 @@
 | :---: | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/home.jpg" alt="ホーム" width="160"> | <img src="docs/screenshots/board.jpg" alt="ボード" width="160"> | <img src="docs/screenshots/schedule.jpg" alt="スケジュール" width="160"> | <img src="docs/screenshots/accounting.jpg" alt="会計" width="160"> | <img src="docs/screenshots/menu.jpg" alt="メニュー" width="160"> |
 
+PC版（幅1024px以上で左に常設メニューが出るレイアウトに切り替わります）
+
+<img src="docs/screenshots/pc-home.jpg" alt="PC版のホーム" width="800">
+
 ## 作った理由
 
 所属する学生団体では、予定の連絡は LINE、出欠はフォーム、会計は Excel、議事録は個人のメモと、情報があちこちに散らばっていました。
