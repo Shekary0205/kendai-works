@@ -6,7 +6,13 @@
 - 公開サイト: https://kendai-works.vercel.app
 - Android アプリ: Capacitor で Web 版を包んだネイティブアプリ（`android/`）
 
-<!-- スクリーンショットを docs/screenshots/ に置いて、ここに 2〜3 枚並べる -->
+## スクリーンショット
+
+スマホ版（iPhone、テーマは Frutiger Aero）。団体名・人名・金額はすべて架空のデータです。
+
+| ホーム | ボード | スケジュール | 会計 | メニュー |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/home.jpg" alt="ホーム" width="160"> | <img src="docs/screenshots/board.jpg" alt="ボード" width="160"> | <img src="docs/screenshots/schedule.jpg" alt="スケジュール" width="160"> | <img src="docs/screenshots/accounting.jpg" alt="会計" width="160"> | <img src="docs/screenshots/menu.jpg" alt="メニュー" width="160"> |
 
 ## 作った理由
 
