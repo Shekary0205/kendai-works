@@ -47,7 +47,8 @@ src/          画面とコンポーネント
 supabase/     DB のマイグレーション、Edge Functions
 api/          Vercel のサーバー関数
 android/      Capacitor の Android プロジェクト
-docs/         仕様メモや手順書など
+scripts/      型チェック、帳票テンプレートの生成、Android のリリースビルド
+docs/         README 用のスクリーンショット、データ削除の台帳
 ```
 
 ## 開発の進め方
@@ -65,6 +66,10 @@ npm run check      # 型チェック → テスト → ビルド
 ```
 
 Supabase の接続先などは `.env.local` に設定します（`.env` 系のファイルはリポジトリに含めていません）。
+
+## ライセンス表記
+
+使用しているフォント・UI コンポーネントのライセンスは [ATTRIBUTIONS.md](ATTRIBUTIONS.md) にまとめています。
 
 ## 作者
 
