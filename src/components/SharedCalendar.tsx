@@ -12,7 +12,7 @@ import { projectId } from '../utils/supabase/info';
 import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
-import { AddToCalendarButton } from './AddToCalendar';
+import { AddToCalendarButton, ShareEventButton } from './AddToCalendar';
 import { TimePickerSheet, showTime, type TimeTab } from './TimePicker';
 import { addDays, coversDate, daysBetween, eventTimeText, EVENT_MAX_SPAN_DAYS, isMultiDay, lastDayOf, layoutWeek, parseEndDate, visibleRuns, type WeekItem } from '../utils/eventSpan';
 import { useLineGroups } from '../utils/lineGroups';
@@ -2536,8 +2536,9 @@ function EventDetailModal({ event, organizationId, organizationName, organizatio
           )}
 
           {/* カレンダーに追加: いちばん下(関連議事録 order:1 のさらに下) */}
-          <div style={{ order: 2 }}>
+          <div style={{ order: 2, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <AddToCalendarButton event={calendarInput} />
+            <ShareEventButton event={calendarInput} />
           </div>
 
           {/* 関連議事録セクション（他団体イベントは表示しない） */}
