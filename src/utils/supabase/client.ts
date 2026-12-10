@@ -4,9 +4,110 @@ import { projectId, publicAnonKey } from './info'
 // 型の付いていない DB 定義のまま使う (以前の createBrowserClient と同じ扱い)
 let supabaseClient: SupabaseClient<any> | null = null;
 
-// 後方互換のためのプレースホルダ（main.tsxから呼ばれる）
+// ── アプリ (iPhone・Android) では、ログイン状態を端末の設定領域にも控える ──
+// iPhone アプリの WebView (WKWebView) は localStorage をディスクに書くのが遅く、
+// アプリを閉じる (上にスワイプして終了する・OS に止められる) と書き込みが失われ、
+// 次に開くと毎回ログイン画面になることがある。そこでアプリでは、ログイン状態
+// (Supabase の "sb-" で始まる項目) を @capacitor/preferences (iPhone は UserDefaults、
+// Android は SharedPreferences) にも書き、起動時に localStorage へ戻す。
+// ブラウザ版・ホーム画面に追加した版は今までどおり localStorage だけを使う。
+
+function isNativeAppShell(): boolean {
+  if (typeof window === 'undefined') return false;
+  const c = (window as any).Capacitor;
+  if (!c) return false;
+  if (typeof c.isNativePlatform === 'function' && c.isNativePlatform()) return true;
+  const p = typeof c.getPlatform === 'function' ? c.getPlatform() : c.platform;
+  return p === 'ios' || p === 'android';
+}
+
+/** ログイン状態の項目か (Supabase の保存キーは sb-<プロジェクト>-auth-token など) */
+export function isAuthKey(key: string): boolean {
+  return key.startsWith('sb-');
+}
+
+type PreferencesApi = {
+  get(o: { key: string }): Promise<{ value: string | null }>;
+  set(o: { key: string; value: string }): Promise<void>;
+  remove(o: { key: string }): Promise<void>;
+  keys(): Promise<{ keys: string[] }>;
+};
+let preferencesPromise: Promise<PreferencesApi | null> | null = null;
+function nativePreferences(): Promise<PreferencesApi | null> {
+  if (!isNativeAppShell()) return Promise.resolve(null);
+  if (!preferencesPromise) {
+    preferencesPromise = import('@capacitor/preferences')
+      .then(m => (m?.Preferences as unknown as PreferencesApi) ?? null)
+      .catch(() => null);
+  }
+  return preferencesPromise;
+}
+
+/** ログイン情報の有効期限 (秒)。読めなければ 0 */
+function sessionExpiresAt(value: string | null): number {
+  if (!value) return 0;
+  try {
+    const v = JSON.parse(value);
+    const exp = v?.expires_at ?? v?.currentSession?.expires_at;
+    return typeof exp === 'number' ? exp : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 端末の設定領域と localStorage のどちらを使うか。
+ * 片方にしか無ければそれを、両方あれば有効期限の新しい方を使う
+ * (古い更新用トークンを使うと Supabase に弾かれ、ログインが切れるため)
+ */
+export function pickNewerAuthValue(local: string | null, saved: string | null): string | null {
+  if (saved === null) return local;
+  if (local === null) return saved;
+  return sessionExpiresAt(saved) > sessionExpiresAt(local) ? saved : local;
+}
+
+let restorePromise: Promise<void> | null = null;
+
+/** 起動時 (画面を描く前) に、端末の設定領域に控えたログイン状態を localStorage へ戻す */
 export function initSupabaseStorage(): Promise<void> {
-  return Promise.resolve();
+  if (!restorePromise) {
+    restorePromise = (async () => {
+      const prefs = await nativePreferences();
+      if (!prefs) return;
+      const keys = new Set((await prefs.keys()).keys.filter(isAuthKey));
+      // 以前の版でログインした人の分も控えるよう、localStorage にだけある項目も見る
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && isAuthKey(k)) keys.add(k);
+        }
+      } catch { /* 読めなければ控えの分だけ */ }
+      for (const key of keys) {
+        const { value: saved } = await prefs.get({ key });
+        let local: string | null = null;
+        try { local = localStorage.getItem(key); } catch { /* 読めなければ無しとして扱う */ }
+        const chosen = pickNewerAuthValue(local, saved);
+        if (chosen === null) continue;
+        if (chosen !== local) {
+          try { localStorage.setItem(key, chosen); } catch { /* 書けなければ次回に任せる */ }
+        }
+        if (chosen !== saved) await prefs.set({ key, value: chosen });
+      }
+    })().catch(err => {
+      console.warn('[auth storage] restore failed:', err);
+    });
+  }
+  return restorePromise;
+}
+
+function mirrorToNative(key: string, value: string | null): void {
+  if (!isAuthKey(key)) return;
+  nativePreferences()
+    .then(prefs => {
+      if (!prefs) return;
+      return value === null ? prefs.remove({ key }) : prefs.set({ key, value });
+    })
+    .catch(() => { /* 控えに失敗しても localStorage は使える */ });
 }
 
 // ── ログイン状態の保存先 ─────────────────────────────────────────
@@ -105,6 +206,7 @@ export const persistentAuthStorage: SupportedStorage = {
     }
   },
   setItem(key, value) {
+    mirrorToNative(key, value);
     try {
       localStorage.setItem(key, value);
     } catch {
@@ -113,6 +215,7 @@ export const persistentAuthStorage: SupportedStorage = {
     removeLegacyCookie(key);
   },
   removeItem(key) {
+    mirrorToNative(key, null);
     try {
       localStorage.removeItem(key);
     } catch {
