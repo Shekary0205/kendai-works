@@ -66,6 +66,27 @@ describe('アプリでの控えと起動時の復元', () => {
     expect(saved.has(KEY)).toBe(false);
   });
 
+  it('ログアウトするとアプリの項目の控えも消え、次の起動でも戻らない', async () => {
+    persistentAuthStorage.setItem(KEY, s(300));
+    saved.set('selectedOrganization', '{"id":"o1"}');
+    saved.set('cachedUserData', '{"id":"u1"}');
+    persistentAuthStorage.removeItem(KEY);
+    await new Promise(r => setTimeout(r, 20));
+    expect(saved.has(KEY)).toBe(false);
+    expect(saved.has('selectedOrganization')).toBe(false);
+    expect(saved.has('cachedUserData')).toBe(false);
+  });
+
+  it('ログイン状態の控えが無ければ、団体などの控えがあっても戻さない', async () => {
+    (localStorage as any).clear();
+    saved.clear();
+    saved.set('selectedOrganization', '{"id":"o1"}');
+    vi.resetModules();
+    const fresh = await import('./client');
+    await fresh.initSupabaseStorage();
+    expect(localStorage.getItem('selectedOrganization')).toBeNull();
+  });
+
   it('待つ処理が返ってこなくても、時間切れで先に進む', async () => {
     const t = Date.now();
     const v = await withTimeout(new Promise(() => {}), 50);

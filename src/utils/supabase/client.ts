@@ -33,6 +33,11 @@ export function isAuthKey(key: string): boolean {
  */
 const APP_STATE_KEYS = new Set(['selectedOrganization', 'cachedUserData', 'kendai-theme']);
 const APP_STATE_PREFIXES = ['firstLoginGuideShown_', 'kendai-theme:user:', 'read_announcements_'];
+/** ログイン状態そのもの (sb-<プロジェクト>-auth-token)。code-verifier などは含めない */
+export function isSessionKey(key: string): boolean {
+  return key.startsWith('sb-') && key.endsWith('-auth-token');
+}
+
 export function isAppStateKey(key: string): boolean {
   return APP_STATE_KEYS.has(key) || APP_STATE_PREFIXES.some(p => key.startsWith(p));
 }
@@ -127,8 +132,18 @@ export function initSupabaseStorage(): Promise<void> {
         }
         if (chosen !== saved) await prefs.set({ key, value: chosen });
       }
-      // ログイン以外の項目は、localStorage に無いときだけ控えから戻す
-      for (const key of (await prefs.keys()).keys.filter(isAppStateKey)) {
+      // ログイン以外の項目は、ログイン状態があるときだけ、localStorage に無いものを控えから戻す。
+      // (ログアウト後に「最後に開いた団体」などだけが戻ると、ログインしていないのに
+      //  中身の空いたホームが出てしまうため)
+      let signedIn = false;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && isSessionKey(k) && localStorage.getItem(k)) { signedIn = true; break; }
+        }
+      } catch { /* 読めなければ戻さない */ }
+      const appKeys = signedIn ? (await prefs.keys()).keys.filter(isAppStateKey) : [];
+      for (const key of appKeys) {
         let has = true;
         try { has = localStorage.getItem(key) !== null; } catch { /* 読めなければ戻さない */ }
         if (has) continue;
@@ -149,14 +164,18 @@ export function initSupabaseStorage(): Promise<void> {
 /** localStorage のアプリの項目を控えにそろえる (無くなった項目は控えからも消す) */
 async function snapshotAppState(prefs: PreferencesApi): Promise<void> {
   const local = new Map<string, string>();
+  let signedIn = false;
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (k && isAppStateKey(k)) local.set(k, localStorage.getItem(k) ?? '');
+      if (k && isSessionKey(k) && localStorage.getItem(k)) signedIn = true;
     }
   } catch {
     return; // 読めないときは控えを触らない
   }
+  // ログインしていなければ、控えは持たない (ログアウト後に抜け殻のホームが出ないように)
+  if (!signedIn) local.clear();
   const savedKeys = (await prefs.keys()).keys.filter(isAppStateKey);
   for (const k of savedKeys) if (!local.has(k)) await prefs.remove({ key: k });
   for (const [k, v] of local) {
@@ -176,12 +195,19 @@ function startAppStateSnapshots(prefs: PreferencesApi): void {
   setTimeout(run, 5000);
 }
 
+/** ログアウトしたら、ログイン以外の控え (最後に開いた団体・ユーザー情報など) もすぐ消す */
+async function clearAppStateSnapshot(prefs: PreferencesApi): Promise<void> {
+  for (const k of (await prefs.keys()).keys.filter(isAppStateKey)) await prefs.remove({ key: k });
+}
+
 function mirrorToNative(key: string, value: string | null): void {
   if (!isAuthKey(key)) return;
   nativePreferences()
-    .then(box => {
+    .then(async box => {
       if (!box) return;
-      return value === null ? box.prefs.remove({ key }) : box.prefs.set({ key, value });
+      if (value !== null) return box.prefs.set({ key, value });
+      await box.prefs.remove({ key });
+      if (isSessionKey(key)) await clearAppStateSnapshot(box.prefs);
     })
     .catch(() => { /* 控えに失敗しても localStorage は使える */ });
 }
