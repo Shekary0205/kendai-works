@@ -162,7 +162,7 @@ export function isNativeApp(): boolean {
   ));
 }
 
-/** Android アプリに、端末のカレンダーを開く処理が入っているか(1.2.0 より前の版には無い) */
+/** アプリ (Android 1.2.0 以降・iPhone) に、端末のカレンダーを開く処理が入っているか */
 export function canOpenDeviceCalendar(): boolean {
   const c = cap();
   if (!isNativeApp() || !c) return false;
@@ -170,7 +170,7 @@ export function canOpenDeviceCalendar(): boolean {
   return false;
 }
 
-/** Android アプリで、端末のカレンダーの「新しい予定」画面を開く */
+/** アプリ (Android・iPhone) で、端末のカレンダーの「新しい予定」画面を開く */
 export async function openDeviceCalendar(ev: CalendarEventInput): Promise<void> {
   const { start, end } = eventRange(ev);
   await DeviceCalendar.addEvent({
