@@ -26,6 +26,17 @@ export function isAuthKey(key: string): boolean {
   return key.startsWith('sb-');
 }
 
+/**
+ * ログイン状態のほかに控える、アプリの使い心地にかかわる項目。
+ * localStorage が消えたとき、ログインは残っても「最後に開いた団体」や
+ * 「初回の案内を見た印」が消えると、団体の選択や「ようこそ」から始まってしまうため。
+ */
+const APP_STATE_KEYS = new Set(['selectedOrganization', 'cachedUserData', 'kendai-theme']);
+const APP_STATE_PREFIXES = ['firstLoginGuideShown_', 'kendai-theme:user:', 'read_announcements_'];
+export function isAppStateKey(key: string): boolean {
+  return APP_STATE_KEYS.has(key) || APP_STATE_PREFIXES.some(p => key.startsWith(p));
+}
+
 type PreferencesApi = {
   get(o: { key: string }): Promise<{ value: string | null }>;
   set(o: { key: string; value: string }): Promise<void>;
@@ -116,12 +127,53 @@ export function initSupabaseStorage(): Promise<void> {
         }
         if (chosen !== saved) await prefs.set({ key, value: chosen });
       }
+      // ログイン以外の項目は、localStorage に無いときだけ控えから戻す
+      for (const key of (await prefs.keys()).keys.filter(isAppStateKey)) {
+        let has = true;
+        try { has = localStorage.getItem(key) !== null; } catch { /* 読めなければ戻さない */ }
+        if (has) continue;
+        const { value } = await prefs.get({ key });
+        if (value !== null) {
+          try { localStorage.setItem(key, value); } catch { /* 書けなければ次回に任せる */ }
+        }
+      }
+      startAppStateSnapshots(prefs);
     })().catch(err => {
       console.warn('[auth storage] restore failed:', err);
     });
   }
   // 何があっても画面を出せるよう、待つのは最長 RESTORE_TIMEOUT_MS まで
   return withTimeout(restorePromise, RESTORE_TIMEOUT_MS).then(() => undefined);
+}
+
+/** localStorage のアプリの項目を控えにそろえる (無くなった項目は控えからも消す) */
+async function snapshotAppState(prefs: PreferencesApi): Promise<void> {
+  const local = new Map<string, string>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && isAppStateKey(k)) local.set(k, localStorage.getItem(k) ?? '');
+    }
+  } catch {
+    return; // 読めないときは控えを触らない
+  }
+  const savedKeys = (await prefs.keys()).keys.filter(isAppStateKey);
+  for (const k of savedKeys) if (!local.has(k)) await prefs.remove({ key: k });
+  for (const [k, v] of local) {
+    const { value } = await prefs.get({ key: k });
+    if (value !== v) await prefs.set({ key: k, value: v });
+  }
+}
+
+let snapshotsStarted = false;
+/** アプリが裏に回るとき (上にスワイプして終了する前にも必ず通る) と、起動の少しあとに控える */
+function startAppStateSnapshots(prefs: PreferencesApi): void {
+  if (snapshotsStarted || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+  snapshotsStarted = true;
+  const run = () => { snapshotAppState(prefs).catch(() => {}); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') run(); });
+  window.addEventListener('pagehide', run);
+  setTimeout(run, 5000);
 }
 
 function mirrorToNative(key: string, value: string | null): void {

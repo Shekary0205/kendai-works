@@ -42,11 +42,19 @@ describe('アプリでの控えと起動時の復元', () => {
   it('控えから localStorage へ戻し、時間切れより前に終わる', async () => {
     saved.set(KEY, s(100));
     saved.set('other', 'x');
+    saved.set('selectedOrganization', '{"id":"o1"}');
+    saved.set('firstLoginGuideShown_u1', 'true');
+    localStorage.setItem('kendai-theme', 'local');
+    saved.set('kendai-theme', 'old');
     const t = Date.now();
     await initSupabaseStorage();
     expect(Date.now() - t).toBeLessThan(1000);
     expect(localStorage.getItem(KEY)).toBe(s(100));
     expect(localStorage.getItem('other')).toBeNull();
+    // 最後に開いた団体と案内を見た印も戻る (localStorage にある項目は上書きしない)
+    expect(localStorage.getItem('selectedOrganization')).toBe('{"id":"o1"}');
+    expect(localStorage.getItem('firstLoginGuideShown_u1')).toBe('true');
+    expect(localStorage.getItem('kendai-theme')).toBe('local');
   });
 
   it('書き込みと削除は控えにも届く', async () => {
