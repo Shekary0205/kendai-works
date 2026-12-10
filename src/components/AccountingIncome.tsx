@@ -363,7 +363,7 @@ const itemsHeadline = (items: IncomeItem[]) =>
 // 画面の土台（会計管理と同じ）
 const incRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 // 上のバーはスクロールしても上に残す(ほかのタブと同じ)
-const incTop: React.CSSProperties = { position: 'sticky', top: 'env(safe-area-inset-top, 0px)', zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
+const incTop: React.CSSProperties = { position: 'sticky', top: 0, zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
 const incBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
 const incKv = (label: string, value: React.ReactNode) => (
   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontSize: 15 }}>

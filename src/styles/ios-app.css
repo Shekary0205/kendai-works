@@ -27,3 +27,11 @@ html.kw-ios-app body::after {
 html.kw-ios-app [data-app-shell="dashboard"] {
   padding-top: env(safe-area-inset-top, 0px);
 }
+
+/*
+ * iPhone アプリのスケジュールのタブでは、団体名のヘッダーを出さない (シェカリさんの希望 2026-12-10)。
+ * 月の表を広く使えるほうが使いやすいため。団体の切り替えはホームなど他のタブのヘッダーから行う
+ */
+html.kw-ios-app [data-app-shell="dashboard"][data-tab="calendar"] > .kw:first-child {
+  display: none;
+}
