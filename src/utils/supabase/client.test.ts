@@ -24,7 +24,7 @@ const jar = new Map<string, string>();
   },
 };
 
-const { persistentAuthStorage, readLegacyCookie, pickNewerAuthValue, isAuthKey } = await import('./client');
+const { persistentAuthStorage, readLegacyCookie } = await import('./client');
 
 const KEY = 'sb-kbqsdmladecqxgejlriq-auth-token';
 
@@ -81,26 +81,5 @@ describe('ログイン状態の保存先 (Cookie → localStorage)', () => {
 
   it('何も無ければ null', () => {
     expect(persistentAuthStorage.getItem(KEY)).toBeNull();
-  });
-});
-
-describe('アプリでの控え (pickNewerAuthValue)', () => {
-  const s = (exp: number) => JSON.stringify({ access_token: 'a', refresh_token: `r${exp}`, expires_at: exp });
-  it('片方にしか無ければそれを使う', () => {
-    expect(pickNewerAuthValue(null, s(10))).toBe(s(10));
-    expect(pickNewerAuthValue(s(10), null)).toBe(s(10));
-    expect(pickNewerAuthValue(null, null)).toBeNull();
-  });
-  it('両方あれば有効期限の新しい方を使う', () => {
-    expect(pickNewerAuthValue(s(10), s(20))).toBe(s(20));
-    expect(pickNewerAuthValue(s(30), s(20))).toBe(s(30));
-  });
-  it('読めない値より読める値を選ぶ (同じなら localStorage のまま)', () => {
-    expect(pickNewerAuthValue('broken', s(5))).toBe(s(5));
-    expect(pickNewerAuthValue(s(5), 'broken')).toBe(s(5));
-  });
-  it('控えるのは Supabase のログイン状態の項目だけ', () => {
-    expect(isAuthKey(KEY)).toBe(true);
-    expect(isAuthKey('schedule_resp_tokens:x')).toBe(false);
   });
 });
