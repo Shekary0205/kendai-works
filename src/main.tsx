@@ -15,6 +15,8 @@ import "./styles/pc.css";
 import "./styles/auth.css";
 // 着せ替えテーマを新デザインの部品に当てる (kw.css / pc.css の後)
 import "./styles/kw-themes.css";
+// iPhone アプリだけの見た目 (上の時計の部分の白い帯)
+import "./styles/ios-app.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { applyTheme, getStoredTheme } from "./utils/theme";
@@ -27,6 +29,14 @@ import { startInstallPromptCapture } from "./utils/installPrompt";
 // テーマは「ユーザー×団体」ごとの設定なので、ログイン中の団体が確定した後に
 // App.tsx がその団体のテーマへ切り替える
 applyTheme(getStoredTheme());
+
+// iPhone アプリ (Capacitor の iOS) で開いているときだけ印を付ける (styles/ios-app.css が使う)
+try {
+  const cap = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+  if (typeof cap?.getPlatform === 'function' && cap.getPlatform() === 'ios') {
+    document.documentElement.classList.add('kw-ios-app');
+  }
+} catch { /* 印が付かなくても動きは変わらない */ }
 
 // 窓(詳細・登録フォーム、下から出る窓、確認の窓)を閉じるときにも、開くときと対になる動きを付ける。
 // React が描く前に1回だけ入れる(中身は utils/modalExit.ts)
