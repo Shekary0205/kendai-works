@@ -74,6 +74,15 @@ Xcode で:
 - **データの申告 (App のプライバシー)**、年齢区分の質問、スクリーンショット (6.9インチの iPhone)、サポート URL、プライバシーポリシー URL (https://kendai-works.vercel.app/privacy.html) を入力する。
 - **暗号化の質問**: Info.plist で「独自の暗号化は使っていない」と答える設定 (ITSAppUsesNonExemptEncryption = NO) を入れてあるので、毎回の質問は出ません。
 
+### 審査メモに書く文の例 (iPhone ならではの機能と、その場所)
+
+審査の担当者がすぐ試せるよう、どの画面で何ができるかを書きます。
+
+- 通知: 掲示板の新しい投稿などのお知らせが、iPhone の通知 (音つき) で届きます。
+- カレンダー: 「スケジュール」で予定を開き「カレンダーに追加」→「カレンダー」で、iPhone のカレンダーの新しい予定の画面が、題名・日時・場所が入った状態で開きます。
+- 共有: 予定の詳細の「共有」で、題名・日時・場所を iPhone の共有シートから LINE やメールなどに送れます。設定の「KENDAI WORKSのリンクを共有」や Excel・PDF の書き出しも同じ共有シートを使います。
+- カメラ: 掲示板の投稿画面のカメラのボタン、会計の領収書・購入記録の「撮影」、備品の写真の「撮影」で、その場でカメラが開きます。
+
 ## 審査メモ (App Review Information の Notes) の下書き
 
 審査担当者は英語で読むので、英語で書きます。`<…>` は提出時に埋めます。
@@ -95,10 +104,11 @@ iPhone features used by the app:
 2. Add to the iPhone Calendar - Schedule tab > open any event >
    "Add to calendar" > "Calendar". The native iOS event editor opens
    with the event filled in.
-3. Camera - Accounting tab > open an expense request > Receipts >
-   camera button. Takes a photo of a paper receipt and attaches it.
-   (Equipment > add item > photo also uses the camera.)
-4. Share sheet - Settings > "Share the KENDAI WORKS link", and every
-   Excel/PDF export (e.g. Accounting > export) opens the iOS share sheet
-   so the file can be saved to Files or sent to another app.
+3. Camera - Board tab > new post > camera button, or Accounting tab >
+   open an expense request > Receipts > camera button. The iOS camera
+   opens and the photo is attached. (Equipment photos also use the camera.)
+4. Share sheet - Schedule tab > open any event > "Share" sends the
+   title, date and place to LINE, Mail, etc. Settings > "Share the
+   KENDAI WORKS link" and every Excel/PDF export also open the iOS share
+   sheet, so files can be saved to Files or sent to another app.
 ```
