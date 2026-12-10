@@ -162,6 +162,9 @@ export function initSupabaseStorage(): Promise<void> {
 }
 
 /** localStorage のアプリの項目を控えにそろえる (無くなった項目は控えからも消す) */
+// 最後に控えた中身 (ネイティブに毎回聞かずに差分だけ書くため)。null は「まだ読んでいない」
+let lastSnapshot: Map<string, string> | null = null;
+
 async function snapshotAppState(prefs: PreferencesApi): Promise<void> {
   const local = new Map<string, string>();
   let signedIn = false;
@@ -176,28 +179,47 @@ async function snapshotAppState(prefs: PreferencesApi): Promise<void> {
   }
   // ログインしていなければ、控えは持たない (ログアウト後に抜け殻のホームが出ないように)
   if (!signedIn) local.clear();
-  const savedKeys = (await prefs.keys()).keys.filter(isAppStateKey);
-  for (const k of savedKeys) if (!local.has(k)) await prefs.remove({ key: k });
-  for (const [k, v] of local) {
-    const { value } = await prefs.get({ key: k });
-    if (value !== v) await prefs.set({ key: k, value: v });
+  if (!lastSnapshot) {
+    const prev = new Map<string, string>();
+    const keys = (await prefs.keys()).keys.filter(isAppStateKey);
+    const values = await Promise.all(keys.map(k => prefs.get({ key: k })));
+    keys.forEach((k, i) => { const v = values[i].value; if (v !== null) prev.set(k, v); });
+    lastSnapshot = prev;
   }
+  const prev = lastSnapshot;
+  const writes: Promise<void>[] = [];
+  for (const k of prev.keys()) if (!local.has(k)) writes.push(prefs.remove({ key: k }));
+  for (const [k, v] of local) if (prev.get(k) !== v) writes.push(prefs.set({ key: k, value: v }));
+  lastSnapshot = local;
+  // iPhone は裏に回したアプリをすぐ止めるので、1件ずつ待たずにまとめて投げる
+  await Promise.all(writes);
 }
 
 let snapshotsStarted = false;
-/** アプリが裏に回るとき (上にスワイプして終了する前にも必ず通る) と、起動の少しあとに控える */
+/**
+ * 控えるのは、変わったときにすぐ (2秒ごとに localStorage と見比べ、差分だけ書く)、
+ * アプリが裏に回るとき、起動の少しあと。localStorage を読むだけなら軽いので 2 秒ごとでも負担はない
+ */
 function startAppStateSnapshots(prefs: PreferencesApi): void {
   if (snapshotsStarted || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
   snapshotsStarted = true;
-  const run = () => { snapshotAppState(prefs).catch(() => {}); };
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    snapshotAppState(prefs).catch(() => {}).finally(() => { running = false; });
+  };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') run(); });
   window.addEventListener('pagehide', run);
-  setTimeout(run, 5000);
+  setTimeout(run, 1000);
+  setInterval(() => { if (document.visibilityState !== 'hidden') run(); }, 2000);
 }
 
 /** ログアウトしたら、ログイン以外の控え (最後に開いた団体・ユーザー情報など) もすぐ消す */
 async function clearAppStateSnapshot(prefs: PreferencesApi): Promise<void> {
-  for (const k of (await prefs.keys()).keys.filter(isAppStateKey)) await prefs.remove({ key: k });
+  const keys = (await prefs.keys()).keys.filter(isAppStateKey);
+  await Promise.all(keys.map(k => prefs.remove({ key: k })));
+  lastSnapshot = new Map();
 }
 
 function mirrorToNative(key: string, value: string | null): void {
