@@ -1,0 +1,18 @@
+/*
+ * iPhone アプリ (Capacitor の iOS) だけ: 上の時計・切り欠きの部分に白い帯を固定する。
+ * アプリの画面は端末の上端から描かれるので、スクロールした中身が時計の裏に入り込んで重なって見える。
+ * Android アプリは同じ部分をアプリ側 (MainActivity) で白い余白にしているので、見え方をそろえる。
+ * 各画面は今まで通り env(safe-area-inset-top) の分だけ下げて描くので、帯で隠れる中身はない。
+ * main.tsx が <html> に kw-ios-app を付ける
+ */
+html.kw-ios-app body::after {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: #ffffff;
+  z-index: 2147483647;
+  pointer-events: none;
+}
