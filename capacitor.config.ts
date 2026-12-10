@@ -37,9 +37,11 @@ const config: CapacitorConfig = {
       enabled: false,
     },
     SplashScreen: {
-      launchShowDuration: 1000,
+      // 起動画面 (アイコンと同じ淡い青の地にアイコンの絵) は画面が描かれたら main.tsx が閉じる。これは閉じられなかったときの上限
+      launchShowDuration: 3000,
       launchAutoHide: true,
-      backgroundColor: '#ffffff',
+      launchFadeOutDuration: 200,
+      backgroundColor: '#dbeafe',
       androidScaleType: 'CENTER_CROP',
       showSpinner: false,
       androidSpinnerStyle: 'small',

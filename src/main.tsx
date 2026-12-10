@@ -62,6 +62,27 @@ async function bootstrap() {
   });
 
   createRoot(document.getElementById("root")!).render(<App />);
+  hideNativeSplashWhenReady();
+}
+
+// アプリ (iPhone・Android) の起動画面 (アイコンと同じ淡い青の地にアイコンの絵) は、画面が描かれるまで出しておく。
+// 描かれたら閉じる (閉じないときも capacitor.config.ts の launchShowDuration で自動で閉じる)
+function hideNativeSplashWhenReady() {
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (typeof cap?.isNativePlatform !== 'function' || !cap.isNativePlatform()) return;
+  const started = Date.now();
+  const tick = () => {
+    const root = document.getElementById('root');
+    if ((root && root.children.length > 0) || Date.now() - started > 8000) {
+      // プラグインそのものを Promise の結果として返さない (then と取り違えて止まるため)
+      import('@capacitor/splash-screen')
+        .then(m => { m.SplashScreen.hide({ fadeOutDuration: 200 }).catch(() => {}); })
+        .catch(() => {});
+      return;
+    }
+    setTimeout(tick, 100);
+  };
+  tick();
 }
 
 bootstrap();
