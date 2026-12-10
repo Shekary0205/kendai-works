@@ -1669,6 +1669,7 @@ export function Dashboard({
         「画面いっぱい(fixed inset-0)」の各機能が、この枠の中だけに広がるようになる */}
     <div
       data-app-shell="dashboard"
+      data-tab={activeTab}
       className="fixed inset-0 flex flex-col"
       style={isPc
         ? { top: 72, left: 272, transform: 'translateZ(0)', backgroundColor: 'var(--t-bg, #F3F4F6)' }

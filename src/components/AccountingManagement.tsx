@@ -194,7 +194,7 @@ const isHexColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9
 const accRoot: React.CSSProperties = { overflow: 'visible', minHeight: '100%', maxWidth: 672, margin: '0 auto', background: 'transparent' };
 // 画面下に張り付く操作バー
 // 上のバーはスクロールしても上に残す(ほかのタブと同じ)
-const accTop: React.CSSProperties = { position: 'sticky', top: 'env(safe-area-inset-top, 0px)', zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
+const accTop: React.CSSProperties = { position: 'sticky', top: 0, zIndex: 3, background: 'var(--kw-bg)', boxShadow: '0 -80px 0 0 var(--kw-bg)' };
 const accBar: React.CSSProperties = { position: 'sticky', bottom: 0, background: 'linear-gradient(to top, var(--kw-bg) 70%, transparent)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', zIndex: 2 };
 // PCの表の件名の前に小さく出す番号（「No.12」。番号が無ければ何も出さない）
 const expenseNumberPrefix = (expense: { request_number?: number | null }) => {

@@ -16,3 +16,22 @@ html.kw-ios-app body::after {
   z-index: 2147483647;
   pointer-events: none;
 }
+
+/*
+ * ログイン後のメイン画面 (Dashboard の data-app-shell="dashboard") は、上の余白を持っていない。
+ * ブラウザやホーム画面に追加した版では上の余白が 0 なので困らないが、iPhone アプリでは画面が
+ * 端末の上端から描かれるため、団体名のヘッダーが時計の裏 (上の白い帯の下) に隠れていた。
+ * iPhone アプリのときだけ、時計の部分の高さだけ下げる。
+ * (中の各機能の画面は、それぞれ env(safe-area-inset-top) の分を自分で下げている)
+ */
+html.kw-ios-app [data-app-shell="dashboard"] {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/*
+ * iPhone アプリのスケジュールのタブでは、団体名のヘッダーを出さない (シェカリさんの希望 2026-12-10)。
+ * 月の表を広く使えるほうが使いやすいため。団体の切り替えはホームなど他のタブのヘッダーから行う
+ */
+html.kw-ios-app [data-app-shell="dashboard"][data-tab="calendar"] > .kw:first-child {
+  display: none;
+}
