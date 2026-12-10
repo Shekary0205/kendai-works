@@ -65,7 +65,7 @@ async function bootstrap() {
   hideNativeSplashWhenReady();
 }
 
-// アプリ (iPhone・Android) の起動画面 (白地にアイコン) は、画面が描かれるまで出しておく。
+// アプリ (iPhone・Android) の起動画面 (アイコンと同じ淡い青の地にアイコンの絵) は、画面が描かれるまで出しておく。
 // 描かれたら閉じる (閉じないときも capacitor.config.ts の launchShowDuration で自動で閉じる)
 function hideNativeSplashWhenReady() {
   const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;

@@ -7,7 +7,7 @@
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
-        <!--起動画面: 白地の中央にアプリのアイコン (LINE などと同じ形)。SplashScreen プラグインもこの画面を使う-->
+        <!--起動画面: アイコンと同じ淡い青 (#dbeafe) の地の中央に、アイコンの絵 (K と KENDAI WORKS)。SplashScreen プラグインもこの画面を使う-->
         <scene sceneID="EHf-IW-A2E">
             <objects>
                 <viewController id="01J-lp-oVM" sceneMemberID="viewController">
@@ -16,14 +16,14 @@
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
                             <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="LaunchLogo" translatesAutoresizingMaskIntoConstraints="NO" id="snD-IY-ifK">
-                                <rect key="frame" x="132.5" y="278.5" width="110" height="110"/>
+                                <rect key="frame" x="97.5" y="243.5" width="180" height="180"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="110" id="Lw1-aa-001"/>
-                                    <constraint firstAttribute="height" constant="110" id="Lh1-aa-002"/>
+                                    <constraint firstAttribute="width" constant="180" id="Lw1-aa-001"/>
+                                    <constraint firstAttribute="height" constant="180" id="Lh1-aa-002"/>
                                 </constraints>
                             </imageView>
                         </subviews>
-                        <color key="backgroundColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                        <color key="backgroundColor" red="0.85882352941176465" green="0.91764705882352937" blue="0.99607843137254903" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                         <constraints>
                             <constraint firstItem="snD-IY-ifK" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="Lcx-aa-003"/>
                             <constraint firstItem="snD-IY-ifK" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="Lcy-aa-004"/>
@@ -36,6 +36,6 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchLogo" width="110" height="110"/>
+        <image name="LaunchLogo" width="180" height="180"/>
     </resources>
 </document>
