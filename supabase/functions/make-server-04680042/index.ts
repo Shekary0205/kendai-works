@@ -15806,6 +15806,12 @@ async function sendFCMNotification(fcmToken: string, payload: {
             image: 'https://kendai-works.vercel.app/icon-512x512.png',
           },
         },
+        // iPhone アプリ (FCM 経由で Apple の通知に渡る) では、指定しないと音が鳴らない
+        apns: {
+          payload: {
+            aps: { sound: 'default' },
+          },
+        },
       },
     };
 

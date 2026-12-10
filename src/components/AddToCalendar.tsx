@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarPlus, FileDown } from 'lucide-react';
+import { CalendarPlus, FileDown, Share } from 'lucide-react';
 import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { PcMenuButton } from './PcMenuButton';
@@ -9,9 +9,11 @@ import {
   type CalendarEventInput,
   canOpenDeviceCalendar,
   downloadIcs,
+  eventShareText,
   openDeviceCalendar,
   openGoogleCalendar,
 } from '../utils/calendarExport';
+import { canShareApp, shareContent } from '../utils/shareApp';
 
 /** Googleカレンダーの印(色つきの小さな四角) */
 function GoogleMark() {
@@ -65,6 +67,24 @@ export function AddToCalendarButton({ event, pc = false }: { event: CalendarEven
       </button>
       <AddToCalendarDialog event={event} isOpen={open} onClose={() => setOpen(false)} onGoogle={google} onIcs={ics} />
     </>
+  );
+}
+
+/**
+ * 予定の詳細に置く「共有」。題名・日時・場所の文を、端末の共有メニュー
+ * (iPhone の共有シート・Android の共有) で LINE やメールなどに送る。
+ * 共有メニューを出せないブラウザ (PC の一部など) では何も出さない
+ */
+export function ShareEventButton({ event, style }: { event: CalendarEventInput; style?: React.CSSProperties }) {
+  if (!canShareApp()) return null;
+  const share = async () => {
+    const r = await shareContent({ title: event.title || '予定', text: eventShareText(event) }, '予定を共有');
+    if (r === 'unavailable') kwToast('共有できませんでした', 'error');
+  };
+  return (
+    <button type="button" className="kw-btn is-secondary" style={{ width: '100%', ...style }} onClick={share}>
+      <Share />共有
+    </button>
   );
 }
 

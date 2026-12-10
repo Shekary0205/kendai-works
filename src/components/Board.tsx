@@ -10,7 +10,7 @@ import { compressImages } from '../utils/imageCompress';
 import { createPortal } from 'react-dom';
 import {
   Plus, Loader2, X, Search, Trash2, Pencil, ImagePlus, Image as ImageIcon,
-  ChevronLeft, MoreHorizontal, SmilePlus, Check, Pin,
+  ChevronLeft, MoreHorizontal, SmilePlus, Check, Pin, Camera,
 } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
@@ -992,6 +992,13 @@ export function Board({
                 <label aria-label="画像を追加" style={{ width: 84, height: 84, borderRadius: 14, background: 'var(--kw-surface)', color: 'var(--kw-p)', display: 'grid', placeItems: 'center', justifyContent: 'center', padding: 0, cursor: 'pointer' }}>
                   <ImagePlus />
                   <input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => { onPickImages(e.target.files); e.target.value = ''; }} />
+                </label>
+              )}
+              {count < 10 && (
+                // カメラをすぐ開いて撮った写真を添える (アプリ・スマホのブラウザ。PC では写真を選ぶ画面になる)
+                <label aria-label="カメラで撮影" style={{ width: 84, height: 84, borderRadius: 14, background: 'var(--kw-surface)', color: 'var(--kw-p)', display: 'grid', placeItems: 'center', justifyContent: 'center', padding: 0, cursor: 'pointer' }}>
+                  <Camera />
+                  <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => { onPickImages(e.target.files); e.target.value = ''; }} />
                 </label>
               )}
             </div>

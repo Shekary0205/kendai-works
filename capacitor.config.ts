@@ -22,6 +22,14 @@ const config: CapacitorConfig = {
     // ネイティブアプリ判定用にユーザーエージェントへ識別子を追加
     appendUserAgent: 'CapacitorWebView KendaiWorksApp',
   },
+  ios: {
+    // 画面の端 (上の切り欠き・下のバー) の余白は、画面側の CSS (env(safe-area-inset-*)) で取る。
+    // ホーム画面に追加した iPhone 版と同じ見え方にするため、WebView 側では余白を足さない
+    contentInset: 'never',
+    backgroundColor: '#ffffff',
+    // Android と同じ識別子。画面側はこれでアプリ版かどうかを見分ける
+    appendUserAgent: 'CapacitorWebView KendaiWorksApp',
+  },
   plugins: {
     // CapacitorHttp: 一旦無効化（段階1検証で問題発生のため）
     // 段階2で必要に応じて再導入する

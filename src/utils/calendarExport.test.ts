@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildIcs, eventRange, googleCalendarUrl, icsFileName } from './calendarExport';
+import { buildIcs, eventRange, eventShareText, googleCalendarUrl, icsFileName } from './calendarExport';
 
 const base = {
   id: 'abc-123',
@@ -62,5 +62,16 @@ describe('googleCalendarUrl', () => {
 describe('icsFileName', () => {
   it('日付の英数字にする', () => {
     expect(icsFileName(base)).toBe('kendai-works-20261205.ics');
+  });
+});
+
+describe('eventShareText', () => {
+  it('題名・日時・場所を並べ、説明は入れない', () => {
+    const t = eventShareText({ id: 'e1', title: '定例会', date: new Date(2026, 11, 10), startTime: '18:00:00', endTime: '19:30', location: '3号館', description: '内部メモ' });
+    expect(t).toBe('定例会\n日時: 2026年12月10日(木) 18:00〜19:30\n場所: 3号館');
+  });
+  it('複数日の予定は終わりの日も書く', () => {
+    const t = eventShareText({ id: 'e2', title: '合宿', date: new Date(2026, 11, 10), endDate: new Date(2026, 11, 12), startTime: '09:00', endTime: '17:00' });
+    expect(t).toBe('合宿\n日時: 2026年12月10日(木) 09:00 〜 2026年12月12日(土) 17:00');
   });
 });

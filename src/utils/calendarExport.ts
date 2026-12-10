@@ -137,6 +137,19 @@ export function googleCalendarUrl(ev: CalendarEventInput): string {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
+/** 予定を人に送るときの文 (題名・日時・場所)。説明は団体の中向けのことが多いので入れない */
+export function eventShareText(ev: CalendarEventInput): string {
+  const week = ['日', '月', '火', '水', '木', '金', '土'];
+  const day = (d: Date) => `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日(${week[d.getDay()]})`;
+  const st = ev.startTime.slice(0, 5);
+  const et = ev.endTime.slice(0, 5);
+  const multi = ev.endDate && ev.endDate.toDateString() !== ev.date.toDateString();
+  const when = multi ? `${day(ev.date)} ${st} 〜 ${day(ev.endDate!)} ${et}` : `${day(ev.date)} ${st}〜${et}`;
+  const lines = [ev.title || '予定', `日時: ${when}`];
+  if (ev.location) lines.push(`場所: ${ev.location}`);
+  return lines.join('\n');
+}
+
 /** 予定ファイルの名前。日本語の名前は端末によって「download」に変わるので、日付の英数字にする */
 export function icsFileName(ev: CalendarEventInput): string {
   const d = ev.date;
@@ -162,7 +175,7 @@ export function isNativeApp(): boolean {
   ));
 }
 
-/** Android アプリに、端末のカレンダーを開く処理が入っているか(1.2.0 より前の版には無い) */
+/** アプリ (Android 1.2.0 以降・iPhone) に、端末のカレンダーを開く処理が入っているか */
 export function canOpenDeviceCalendar(): boolean {
   const c = cap();
   if (!isNativeApp() || !c) return false;
@@ -170,7 +183,7 @@ export function canOpenDeviceCalendar(): boolean {
   return false;
 }
 
-/** Android アプリで、端末のカレンダーの「新しい予定」画面を開く */
+/** アプリ (Android・iPhone) で、端末のカレンダーの「新しい予定」画面を開く */
 export async function openDeviceCalendar(ev: CalendarEventInput): Promise<void> {
   const { start, end } = eventRange(ev);
   await DeviceCalendar.addEvent({
