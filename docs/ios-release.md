@@ -73,3 +73,32 @@ Xcode で:
 - **審査メモで iPhone ならではの機能を案内する**: 通知、端末のカレンダーへの予定追加、カメラで領収書を撮る、共有ボタン。Web サイトを包んだだけのアプリは「機能が最小限 (4.2)」で落ちやすいため。
 - **データの申告 (App のプライバシー)**、年齢区分の質問、スクリーンショット (6.9インチの iPhone)、サポート URL、プライバシーポリシー URL (https://kendai-works.vercel.app/privacy.html) を入力する。
 - **暗号化の質問**: Info.plist で「独自の暗号化は使っていない」と答える設定 (ITSAppUsesNonExemptEncryption = NO) を入れてあるので、毎回の質問は出ません。
+
+## 審査メモ (App Review Information の Notes) の下書き
+
+審査担当者は英語で読むので、英語で書きます。`<…>` は提出時に埋めます。
+
+```
+KENDAI WORKS is a management app for university student organizations
+(clubs and circles): schedules, attendance, accounting with receipts,
+equipment, meeting minutes and announcements. Sign-in is required because
+every screen shows the data of the organization the user belongs to.
+
+Demo account (member of a sample organization with sample data):
+  Email: <審査用アカウントのメール>
+  Password: <パスワード>
+
+iPhone features used by the app:
+1. Push notifications - Settings tab > Notifications > turn on
+   "Push notifications". New announcements, tasks and schedule changes
+   are delivered as iOS notifications.
+2. Add to the iPhone Calendar - Schedule tab > open any event >
+   "Add to calendar" > "Calendar". The native iOS event editor opens
+   with the event filled in.
+3. Camera - Accounting tab > open an expense request > Receipts >
+   camera button. Takes a photo of a paper receipt and attaches it.
+   (Equipment > add item > photo also uses the camera.)
+4. Share sheet - Settings > "Share the KENDAI WORKS link", and every
+   Excel/PDF export (e.g. Accounting > export) opens the iOS share sheet
+   so the file can be saved to Files or sent to another app.
+```

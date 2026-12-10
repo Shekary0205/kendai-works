@@ -40,6 +40,14 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+/** iPhone アプリ (Capacitor の iOS) として開いているか */
+function isIosApp(): boolean {
+  try {
+    const c = (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
+    return typeof c?.getPlatform === 'function' && c.getPlatform() === 'ios';
+  } catch { return false; }
+}
+
 /** 名前の最後に (2) などを付ける */
 function numbered(name: string, n: number): string {
   const dot = name.lastIndexOf('.');
@@ -64,6 +72,12 @@ async function nativeShareFile(blob: Blob, name: string, dialogTitle: string): P
 /** 端末に保存する */
 export async function saveFile(blob: Blob, filename: string): Promise<SaveResult> {
   const name = safeFileName(filename);
+  if (isNativeApp() && isIosApp()) {
+    // iPhone アプリでは、アプリの中に保存しても「ファイル」アプリから見えない。
+    // 共有の画面を開き、「"ファイル"に保存」や送り先を利用者に選んでもらう
+    const r = await nativeShareFile(blob, name, 'ファイルを保存');
+    return r === 'shared' ? { kind: 'shared' } : { kind: 'cancelled' };
+  }
   if (isNativeApp()) {
     const FOLDER = 'KENDAI WORKS';
     try {
