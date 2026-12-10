@@ -32,15 +32,37 @@ type PreferencesApi = {
   remove(o: { key: string }): Promise<void>;
   keys(): Promise<{ keys: string[] }>;
 };
-let preferencesPromise: Promise<PreferencesApi | null> | null = null;
-function nativePreferences(): Promise<PreferencesApi | null> {
+// 注意: Capacitor のプラグインは Proxy で、どんな名前 (then も) を聞かれても「ネイティブの処理」を返す。
+// そのため Promise の結果としてプラグインそのものを返すと、then を持つ値と取り違えられ、
+// 返事の来ないネイティブ呼び出しを永久に待つ (2026-12-10 の起動しない障害、PR 127)。
+// 必ず { prefs } のように包んで返す。
+type PreferencesBox = { prefs: PreferencesApi } | null;
+let preferencesPromise: Promise<PreferencesBox> | null = null;
+function nativePreferences(): Promise<PreferencesBox> {
   if (!isNativeAppShell()) return Promise.resolve(null);
   if (!preferencesPromise) {
     preferencesPromise = import('@capacitor/preferences')
-      .then(m => (m?.Preferences as unknown as PreferencesApi) ?? null)
+      .then((m): PreferencesBox => {
+        const prefs = m?.Preferences as unknown as PreferencesApi | undefined;
+        return prefs ? { prefs } : null;
+      })
       .catch(() => null);
   }
   return preferencesPromise;
+}
+
+/** 起動前に控えを戻すのを待つ上限 (ミリ秒)。超えたら控えを使わずに画面を出す */
+export const RESTORE_TIMEOUT_MS = 1500;
+
+/** promise を最長 ms まで待つ。間に合わなければ undefined で先に進む */
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    promise.then(
+      v => { clearTimeout(timer); resolve(v); },
+      () => { clearTimeout(timer); resolve(undefined); },
+    );
+  });
 }
 
 /** ログイン情報の有効期限 (秒)。読めなければ 0 */
@@ -72,8 +94,9 @@ let restorePromise: Promise<void> | null = null;
 export function initSupabaseStorage(): Promise<void> {
   if (!restorePromise) {
     restorePromise = (async () => {
-      const prefs = await nativePreferences();
-      if (!prefs) return;
+      const box = await nativePreferences();
+      if (!box) return;
+      const { prefs } = box;
       const keys = new Set((await prefs.keys()).keys.filter(isAuthKey));
       // 以前の版でログインした人の分も控えるよう、localStorage にだけある項目も見る
       try {
@@ -97,15 +120,16 @@ export function initSupabaseStorage(): Promise<void> {
       console.warn('[auth storage] restore failed:', err);
     });
   }
-  return restorePromise;
+  // 何があっても画面を出せるよう、待つのは最長 RESTORE_TIMEOUT_MS まで
+  return withTimeout(restorePromise, RESTORE_TIMEOUT_MS).then(() => undefined);
 }
 
 function mirrorToNative(key: string, value: string | null): void {
   if (!isAuthKey(key)) return;
   nativePreferences()
-    .then(prefs => {
-      if (!prefs) return;
-      return value === null ? prefs.remove({ key }) : prefs.set({ key, value });
+    .then(box => {
+      if (!box) return;
+      return value === null ? box.prefs.remove({ key }) : box.prefs.set({ key, value });
     })
     .catch(() => { /* 控えに失敗しても localStorage は使える */ });
 }
