@@ -195,9 +195,15 @@ export async function openDeviceCalendar(ev: CalendarEventInput): Promise<void> 
   });
 }
 
-/** Googleカレンダーの追加用リンクを開く(アプリでは中のブラウザで開く) */
+/** Googleカレンダーの追加用リンクを開く(Android アプリでは中のブラウザ、iPhone アプリでは Safari で開く) */
 export async function openGoogleCalendar(ev: CalendarEventInput): Promise<void> {
   const url = googleCalendarUrl(ev);
+  // iPhone アプリの中のブラウザは Safari とログインを共有しないので、Google のログイン画面で止まる。
+  // window.open はアプリ (Capacitor) が Safari (または Google カレンダーのアプリ) に渡すので、ログイン済みで開ける
+  if (cap()?.platform === 'ios' || (typeof cap()?.getPlatform === 'function' && cap().getPlatform() === 'ios')) {
+    window.open(url, '_blank');
+    return;
+  }
   if (isNativeApp()) {
     try {
       const m: any = await import('@capacitor/browser');
