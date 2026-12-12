@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B5A1E0000000000000000001 /* AppleSignInPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5A1E0000000000000000011 /* AppleSignInPlugin.swift */; };
+		B5A1E0000000000000000002 /* LineLoginPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5A1E0000000000000000012 /* LineLoginPlugin.swift */; };
+		B5A1E0000000000000000003 /* LineSDK in Frameworks */ = {isa = PBXBuildFile; productRef = B5A1E0000000000000000031 /* LineSDK */; };
 		A1B2C3D40000000000000005 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000014 /* GoogleService-Info.plist */; };
 		A1B2C3D40000000000000001 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000011 /* MainViewController.swift */; };
 		A1B2C3D40000000000000002 /* DeviceCalendarPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000012 /* DeviceCalendarPlugin.swift */; };
@@ -24,6 +27,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B5A1E0000000000000000011 /* AppleSignInPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSignInPlugin.swift; sourceTree = "<group>"; };
+		B5A1E0000000000000000012 /* LineLoginPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LineLoginPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000014 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
 		A1B2C3D40000000000000011 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000012 /* DeviceCalendarPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCalendarPlugin.swift; sourceTree = "<group>"; };
@@ -49,6 +54,7 @@
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
 				A1B2C3D40000000000000003 /* FirebaseMessaging in Frameworks */,
 				A1B2C3D40000000000000004 /* FirebaseCore in Frameworks */,
+				B5A1E0000000000000000003 /* LineSDK in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -80,6 +86,8 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				A1B2C3D40000000000000011 /* MainViewController.swift */,
 				A1B2C3D40000000000000012 /* DeviceCalendarPlugin.swift */,
+				B5A1E0000000000000000011 /* AppleSignInPlugin.swift */,
+				B5A1E0000000000000000012 /* LineLoginPlugin.swift */,
 				A1B2C3D40000000000000013 /* App.entitlements */,
 				A1B2C3D40000000000000014 /* GoogleService-Info.plist */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -112,6 +120,7 @@
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
 				A1B2C3D40000000000000031 /* FirebaseMessaging */,
 				A1B2C3D40000000000000032 /* FirebaseCore */,
+				B5A1E0000000000000000031 /* LineSDK */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -145,6 +154,7 @@
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
 				A1B2C3D40000000000000021 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+				B5A1E0000000000000000021 /* XCRemoteSwiftPackageReference "line-sdk-ios-swift" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -181,6 +191,8 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A1B2C3D40000000000000001 /* MainViewController.swift in Sources */,
 				A1B2C3D40000000000000002 /* DeviceCalendarPlugin.swift in Sources */,
+				B5A1E0000000000000000001 /* AppleSignInPlugin.swift in Sources */,
+				B5A1E0000000000000000002 /* LineLoginPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -402,6 +414,14 @@
 				minimumVersion = 13.3.0;
 			};
 		};
+		B5A1E0000000000000000021 /* XCRemoteSwiftPackageReference "line-sdk-ios-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/line/line-sdk-ios-swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.18.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -419,6 +439,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1B2C3D40000000000000021 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseCore;
+		};
+		B5A1E0000000000000000031 /* LineSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B5A1E0000000000000000021 /* XCRemoteSwiftPackageReference "line-sdk-ios-swift" */;
+			productName = LineSDK;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -83,6 +83,36 @@ Xcode で:
 - 共有: 予定の詳細の「共有」で、題名・日時・場所を iPhone の共有シートから LINE やメールなどに送れます。設定の「KENDAI WORKSのリンクを共有」や Excel・PDF の書き出しも同じ共有シートを使います。
 - カメラ: 掲示板の投稿画面のカメラのボタン、会計の領収書・購入記録の「撮影」、備品の写真の「撮影」で、その場でカメラが開きます。
 
+## 6. Appleでサインイン・LINEでログイン (1.0.2 から)
+
+どちらも「設定で連携した人だけ」が使えます。アカウントを新しく作る入口にはしません。
+
+- **Appleでサインイン**: 設定 >「Appleと連携」で Apple ID を結び付けると、ログイン画面の「Appleでサインイン」でログインできる。
+  アプリは Apple の画面 (AuthenticationServices) から本人確認のしるし (identity token) を受け取り、Edge の `/apple/login`・`/apple/link` が
+  Apple の公開鍵で確かめる。対応表は `apple_links` (migration 062)。ボタンは iOS アプリ (部品が入った版) だけに出る。
+- **LINEでログイン**: LINE 公式の部品 (LINE SDK for iOS Swift、Swift Package `line-sdk-ios-swift` 5.18 以上) で LINE アプリを開き、
+  受け取った ID トークンを Edge の `/line/login-idtoken` が確かめる (LINE 連携済みの人だけ)。
+  ブラウザ版の「LINE の画面からサイトへ戻る」方式は、アプリでは戻り先が Safari になるため使わない。
+- Apple の決まり (審査ガイドライン 4.8): 他社のログイン (LINE) を出すなら「Appleでサインイン」も並べる。両方を同じ版で出す。
+
+### 最初に1回だけ必要な設定
+
+1. **Apple Developer** (https://developer.apple.com/account/resources/identifiers/list) → Identifiers → `com.kendaiworks.app` →
+   「Sign In with Apple」にチェック → Save。(Xcode の自動署名で付くこともあるが、先に付けておくと確実)
+2. **LINE Developers** (https://developers.line.biz/console/) → ログインに使っている LINE Login チャネル →「LINEログイン設定」タブ →
+   「iOSバンドルID」に `com.kendaiworks.app` を入れて更新。(ユニバーサルリンクは空のままでよい)
+3. **Xcode**: 初回だけ Swift Package (LineSDK) の取得に少し時間がかかる。Signing & Capabilities に「Sign in with Apple」が出ていることを確認
+   (App.entitlements に入れてある)。
+
+### 審査メモに足す文 (英語)
+
+```
+Sign in with Apple and LINE Login (iOS app only) are offered on the login
+screen for users who linked them in Settings ("Link with Apple" / "LINE").
+They do not create new accounts. Account deletion (Settings > Account)
+removes the link as well.
+```
+
 ## 審査メモ (App Review Information の Notes) の下書き
 
 審査担当者は英語で読むので、英語で書きます。`<…>` は提出時に埋めます。

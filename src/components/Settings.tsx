@@ -33,6 +33,8 @@ import { getCached, writeCache } from '../utils/dataCache';
 import { readTimetablePdf, TimetablePdfError, type TimetablePdfPage } from '../utils/timetablePdf';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
 import { LineGroupSettings, LineLinkSettings } from './LineSettings';
+import { AppleLinkSettings } from './AppleSettings';
+import { canUseAppleSignIn } from '../utils/nativeLogin';
 import { JoinApprovalSetting } from './JoinApprovalSetting';
 import { DepartmentManagement } from './DepartmentManagement';
 import { makeOrgIconDataUrl, uploadOrgIcon, deleteOrgIcon, useOrgIcon } from '../utils/orgIcon';
@@ -54,7 +56,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineGroups' | 'install' | 'share';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'apple' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineGroups' | 'install' | 'share';
 
 interface SettingsProps {
   organizationName: string;
@@ -1512,7 +1514,7 @@ export function Settings({
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
     busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
-    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', lineGroups: 'LINEグループ', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', apple: 'Appleと連携', lineGroups: 'LINEグループ', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
   };
   // PC で右側に出している項目の行（薄い背景と左の色帯）
   const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
@@ -1783,6 +1785,7 @@ export function Settings({
 
     if (p === 'calendar') return <CalendarFeedSettings />;
     if (p === 'line') return <LineLinkSettings bodyStyle={pageBody} />;
+    if (p === 'apple') return <AppleLinkSettings bodyStyle={pageBody} />;
     if (p === 'lineGroups') return <LineGroupSettings organizationId={organizationId} bodyStyle={pageBody} />;
 
     if (p === 'timetable') return (
@@ -2298,6 +2301,8 @@ export function Settings({
             {navRow(<Bell style={ic} />, '通知', () => go('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'プッシュ オン' : 'プッシュ オフ') : undefined, false, on('notify'))}
             {navRow(<MessageCircle style={ic} />, 'LINE連携', () => go('line'), undefined, false, on('line'))}
             {navRow(<Users style={ic} />, 'LINEグループ', () => go('lineGroups'), undefined, false, on('lineGroups'))}
+            {/* iOS アプリ (部品が入った版) だけ */}
+            {canUseAppleSignIn() && navRow(<AppleIcon style={ic} />, 'Appleと連携', () => go('apple'), undefined, false, on('apple'))}
             {navRow(<Lock style={ic} />, 'パスワードを変更', openPasswordReset)}
             {navRow(<UserPlus style={ic} />, '他の団体に参加', () => go('join'), undefined, false, on('join'))}
             {/* Android アプリの中では出さない */}
@@ -2503,5 +2508,14 @@ export function Settings({
         <LegalDocumentModal type={openLegalDoc} onClose={() => setOpenLegalDoc(null)} />
       )}
     </div>
+  );
+}
+
+// 設定の「Appleと連携」の印 (lucide に Apple のロゴは無い)
+function AppleIcon({ style }: { style?: React.CSSProperties }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" style={style}>
+      <path fill="currentColor" d="M16.37 12.66c-.02-2.3 1.88-3.41 1.97-3.46-1.07-1.57-2.74-1.78-3.33-1.8-1.42-.14-2.77.83-3.49.83-.72 0-1.83-.81-3.01-.79-1.55.02-2.98.9-3.78 2.29-1.61 2.8-.41 6.94 1.16 9.21.77 1.11 1.68 2.36 2.88 2.31 1.16-.05 1.59-.75 2.99-.75 1.39 0 1.79.75 3.01.72 1.24-.02 2.03-1.13 2.79-2.25.88-1.29 1.24-2.54 1.26-2.6-.03-.01-2.42-.93-2.45-3.71zM14.08 5.9c.64-.77 1.07-1.85.95-2.92-.92.04-2.03.61-2.69 1.38-.59.68-1.11 1.78-.97 2.83 1.02.08 2.07-.52 2.71-1.29z" />
+    </svg>
   );
 }

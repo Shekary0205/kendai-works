@@ -90,6 +90,8 @@
 .kw-btn.is-off{background:var(--kw-fill);color:var(--kw-mute)}
 .kw-btn.kw-line-login{background:#06C755;color:#fff}
 .kw-btn.kw-line-login:active{background:#05B34C}
+.kw-btn.kw-apple-login{background:#000;color:#fff}
+.kw-btn.kw-apple-login:active{background:#333}
 .kw-btn.is-block{width:100%}
 .kw-btn.is-sm{height:44px;font-size:14px;padding:0 18px}
 .kw-actionbar{display:flex;gap:10px;padding:12px 16px 24px;margin-top:auto}
