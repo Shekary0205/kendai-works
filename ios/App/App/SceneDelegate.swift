@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import LineSDK
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -15,6 +16,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        // LINE アプリでログインして戻ってきたとき (line3rdp.com.kendaiworks.app://...) は LINE の部品に渡す
+        if let url = URLContexts.first?.url, LoginManager.shared.isSetupFinished,
+           LoginManager.shared.application(.shared, open: url) {
+            return
+        }
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 
