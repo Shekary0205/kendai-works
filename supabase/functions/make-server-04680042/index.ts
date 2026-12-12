@@ -22,6 +22,7 @@ import {
   LINE_GROUP_CODE_TTL_MS, LINE_GROUP_HELP_TEXT, LINE_GROUP_JOIN_TEXT, LINE_GROUP_UNLINKED_TEXT, extractGroupCode, isGroupEventCommand, isLineGroupId, parseGroupInvocation, buildGroupAttendText, isGroupAttendDue,
 } from "./line.ts";
 import { computeGradePromotion, currentAcademicYearJst } from "./grade.ts";
+import { isValidRawNonce, verifyAppleIdentityTokenOnline } from "./apple.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -24035,6 +24036,135 @@ app.post('/make-server-04680042/line/login', async (c) => {
   } catch (error) {
     console.error('LINE login error:', error);
     return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+});
+
+// iOS アプリの「LINEでログイン」: LINE の SDK が LINE アプリから受け取った ID トークンを確かめて、
+// /line/login と同じ使い捨てのトークンを返す (iOS アプリでは LINE の画面からアプリへ戻す仕組みが違うため)
+app.post('/make-server-04680042/line/login-idtoken', async (c) => {
+  try {
+    if (!lineLoginConfigured()) return c.json({ error: 'LINEでのログインは準備中です' }, 503);
+    const body = await c.req.json().catch(() => ({}));
+    const nonce = typeof body?.nonce === 'string' ? body.nonce : '';
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return c.json({ error: 'ログインの情報が正しくありません。もう一度お試しください。' }, 400);
+    const lineUserId = await lineVerifyIdToken(body?.idToken, nonce);
+    if (!lineUserId) return c.json({ error: 'LINEでのログインを確かめられませんでした。もう一度お試しください。' }, 401);
+    const supabase = createClient();
+    const userId = await lineLinkedUserIdAny(supabase, lineUserId);
+    if (!userId) {
+      return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+    }
+    return await magicTokenResponse(c, supabase, userId, 'LINE');
+  } catch (error) {
+    console.error('LINE login (id token) error:', error);
+    return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+});
+
+// 連携済みのユーザーに、画面が verifyOtp でログインするための使い捨てのトークンを返す (メールは送らない)
+async function magicTokenResponse(c: any, supabase: any, userId: string, label: string) {
+  const { data: u, error: uErr } = await supabase.auth.admin.getUserById(userId);
+  const email = u?.user?.email;
+  if (uErr || !email) return c.json({ error: 'アカウントが見つかりませんでした' }, 404);
+  const { data: link, error: linkErr } = await supabase.auth.admin.generateLink({ type: 'magiclink', email });
+  const tokenHash = link?.properties?.hashed_token;
+  if (linkErr || !tokenHash) {
+    console.error(`${label} login generateLink error:`, linkErr);
+    return c.json({ error: 'ログインできませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+  return c.json({ success: true, tokenHash });
+}
+
+// =====================================================
+// Appleでサインイン (iOS アプリだけ)。設定で連携した人だけがログインできる (apple_links、062)
+// =====================================================
+async function appleIdentityFromBody(body: any) {
+  if (!isValidRawNonce(body?.nonce)) return null;
+  const r = await verifyAppleIdentityTokenOnline(body?.identityToken, body.nonce);
+  if ('reason' in r) {
+    console.warn('[apple] identity token rejected:', r.reason);
+    return null;
+  }
+  return r.identity;
+}
+
+// 連携の状態
+app.get('/make-server-04680042/apple/link', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { data, error } = await supabase.from('apple_links').select('apple_email, linked_at').eq('user_id', user.id).maybeSingle();
+    if (error) throw error;
+    return c.json({ linked: !!data, email: data?.apple_email || null, linkedAt: data?.linked_at || null });
+  } catch (error) {
+    console.error('Apple link status error:', error);
+    return c.json({ error: 'Appleとの連携の状態を読み込めませんでした' }, 500);
+  }
+});
+
+// 連携する (ログイン中の本人と、アプリで「Appleでサインイン」した Apple ID を結び付ける)
+app.post('/make-server-04680042/apple/link', async (c) => {
+  try {
+    const accessToken = c.req.header('Authorization')?.split(' ')[1];
+    if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
+    // 本人の結び付けを変える操作なので、セッションが有効かまで認証サーバーで確かめる
+    const { data: { user }, error: authError } = await getAuthUserFresh(accessToken);
+    if (authError || !user) return c.json({ error: 'Unauthorized' }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const identity = await appleIdentityFromBody(body);
+    if (!identity) return c.json({ error: 'Appleの確認ができませんでした。もう一度お試しください。' }, 400);
+    const supabase = createClient();
+    const { data: other } = await supabase.from('apple_links').select('user_id').eq('apple_sub', identity.sub).maybeSingle();
+    if (other && other.user_id !== user.id) {
+      return c.json({ error: 'このApple IDは、別のKENDAI WORKSのアカウントと連携しています。そちらで解除してから、もう一度お試しください。', code: 'linked_elsewhere' }, 409);
+    }
+    const { error } = await supabase.from('apple_links').upsert(
+      { user_id: user.id, apple_sub: identity.sub, apple_email: identity.email, linked_at: new Date().toISOString() },
+      { onConflict: 'user_id' },
+    );
+    if (error) {
+      if ((error as any).code === '23505') return c.json({ error: 'このApple IDは、別のKENDAI WORKSのアカウントと連携しています。', code: 'linked_elsewhere' }, 409);
+      throw error;
+    }
+    return c.json({ success: true, linked: true, email: identity.email });
+  } catch (error) {
+    console.error('Apple link error:', error);
+    return c.json({ error: 'Appleと連携できませんでした。時間をおいて、再度お試しください。' }, 500);
+  }
+});
+
+// 連携を解除する
+app.delete('/make-server-04680042/apple/link', async (c) => {
+  try {
+    const user = await lineAuthUser(c);
+    if (!user) return c.json({ error: 'Unauthorized' }, 401);
+    const supabase = createClient();
+    const { error } = await supabase.from('apple_links').delete().eq('user_id', user.id);
+    if (error) throw error;
+    return c.json({ success: true });
+  } catch (error) {
+    console.error('Apple unlink error:', error);
+    return c.json({ error: '連携を解除できませんでした' }, 500);
+  }
+});
+
+// ログイン画面の「Appleでサインイン」
+app.post('/make-server-04680042/apple/login', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const identity = await appleIdentityFromBody(body);
+    if (!identity) return c.json({ error: 'Appleでのサインインを確かめられませんでした。もう一度お試しください。' }, 401);
+    const supabase = createClient();
+    const { data, error } = await supabase.from('apple_links').select('user_id').eq('apple_sub', identity.sub).maybeSingle();
+    if (error) throw error;
+    if (!data?.user_id) {
+      return c.json({ error: 'このApple IDは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、設定の「Appleと連携」で連携してください。', code: 'not_linked' }, 404);
+    }
+    return await magicTokenResponse(c, supabase, data.user_id, 'Apple');
+  } catch (error) {
+    console.error('Apple login error:', error);
+    return c.json({ error: 'サインインできませんでした。時間をおいて、再度お試しください。' }, 500);
   }
 });
 
