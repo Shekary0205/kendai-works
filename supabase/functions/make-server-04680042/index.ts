@@ -1636,17 +1636,19 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       return c.json({ error: "パスワードは8文字以上で入力してください" }, 400);
     }
 
-    // 招待コードの検証
-    if (!inviteCode) {
-      return c.json({ error: "招待コードが必要です" }, 400);
+    // 招待コードは任意。無い場合は、どの団体にも属さないアカウントを作る
+    // (確認コードの後、団体を選ぶ画面で新しい団体を作るか、招待コードで参加する)
+    if (inviteCode !== undefined && inviteCode !== null && typeof inviteCode !== 'string') {
+      return c.json({ error: "招待コードの形式が正しくありません" }, 400);
     }
+    const inviteCodeRaw = (inviteCode ?? '').trim();
+    const hasInviteCode = inviteCodeRaw.length > 0;
 
     // 招待コードの検証（大文字小文字を区別せず、永続コードに対応）
     // 通常コードは大文字保存だが、永続コード "toryu2026" のような任意のキーも検索する
-    const inviteCodeRaw = inviteCode.trim();
     let inviteCodeKey = `invite_code:${inviteCodeRaw}`;
-    let inviteData = await kv.get(inviteCodeKey);
-    if (!inviteData) {
+    let inviteData: any = hasInviteCode ? await kv.get(inviteCodeKey) : null;
+    if (hasInviteCode && !inviteData) {
       // 大文字版でも検索
       const upperKey = `invite_code:${inviteCodeRaw.toUpperCase()}`;
       if (upperKey !== inviteCodeKey) {
@@ -1654,7 +1656,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
         if (inviteData) inviteCodeKey = upperKey;
       }
     }
-    if (!inviteData) {
+    if (hasInviteCode && !inviteData) {
       // 小文字版でも検索
       const lowerKey = `invite_code:${inviteCodeRaw.toLowerCase()}`;
       if (lowerKey !== inviteCodeKey) {
@@ -1663,16 +1665,16 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       }
     }
 
-    if (!inviteData) {
+    if (hasInviteCode && !inviteData) {
       return c.json({ error: "無効な招待コードです" }, 400);
     }
 
     // 招待コードの有効期限と使用状況を確認（永続コードはスキップ）
-    if (!inviteData.permanent && inviteData.used) {
+    if (inviteData && !inviteData.permanent && inviteData.used) {
       return c.json({ error: "この招待コードは既に使用されています" }, 400);
     }
 
-    if (!inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
+    if (inviteData && !inviteData.permanent && inviteData.expiresAt && new Date(inviteData.expiresAt) < new Date()) {
       // 期限切れの招待コードは削除する
       await kv.del(inviteCodeKey);
       try {
@@ -1696,7 +1698,7 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       password: password,
       user_metadata: {
         name: name,
-        organizations: [inviteData.organizationId],
+        organizations: inviteData ? [inviteData.organizationId] : [],
         ...(studentId ? { studentId } : {}),
         ...(faculty ? { faculty } : {}),
         ...(department ? { department } : {}),
@@ -1713,6 +1715,16 @@ app.post("/make-server-04680042/auth/signup", async (c) => {
       }
 
       return c.json({ error: `ユーザー登録エラー: ${error.message}` }, 400);
+    }
+
+    if (!inviteData) {
+      // 招待コードなしの登録: 団体への所属はなし
+      console.log('User created without invite code:', { id: data.user.id });
+      return c.json({
+        success: true,
+        message: 'ユーザー登録が完了しました',
+        user: { id: data.user.id, email: data.user.email, name },
+      });
     }
 
     // 団体への所属と既存メンバーへの通知は、メール確認後の初回ログインで行う (finalizePendingMembership)

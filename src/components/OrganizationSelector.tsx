@@ -285,6 +285,9 @@ export function OrganizationSelector({
           {userOrganizations.length === 0 ? (
             <div className="kw-card" style={{ alignItems: 'center', padding: '28px 20px' }}>
               <p className="kw-sub" style={{ fontSize: 15 }}>所属している団体がありません</p>
+              <p className="kw-sub" style={{ fontSize: 13, textAlign: 'center' }}>
+                下の「新しい団体を作成」から自分の団体を作るか、招待コードで参加してください
+              </p>
             </div>
           ) : (
             <div className="kw-group">

@@ -44,7 +44,7 @@ const kwIconBox: React.CSSProperties = { position: 'absolute', left: 16, top: 0,
 const kwErrRing = (on: boolean): React.CSSProperties => (on ? { boxShadow: 'inset 0 0 0 2px var(--kw-ng)' } : {});
 
 // ラベル + アイコン付きの入力枠 (children に input / select を渡す)
-function AuthField({ id, label, icon, error, children }: { id: string; label: string; icon: React.ReactNode; error?: string; children: React.ReactNode }) {
+function AuthField({ id, label, icon, error, hint, children }: { id: string; label: string; icon: React.ReactNode; error?: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="kw-field">
       <label htmlFor={id}>{label}</label>
@@ -53,6 +53,7 @@ function AuthField({ id, label, icon, error, children }: { id: string; label: st
         {children}
       </div>
       {error && <div className="kw-hint" style={{ color: 'var(--kw-ng)' }}>{error}</div>}
+      {hint && !error && <div className="kw-hint">{hint}</div>}
     </div>
   );
 }
@@ -130,9 +131,8 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
       newErrors.password = 'パスワードは8文字以上で入力してください';
     }
 
-    if (!inviteLinkData && (!formData.inviteCode || formData.inviteCode.trim() === '')) {
-      newErrors.inviteCode = '招待コードを入力してください';
-    }
+    // 招待コードは任意。空のまま登録すると、どの団体にも属さない状態で始まり、
+    // 団体を選ぶ画面で新しい団体を作るか、あとから招待コードで参加できる。
 
     if (!formData.faculty) {
       newErrors.faculty = '学部を選択してください';
@@ -180,7 +180,7 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
             email: fullEmail,
             studentId,
             password: formData.password,
-            inviteCode: formData.inviteCode.trim().toUpperCase(),
+            ...(formData.inviteCode.trim() ? { inviteCode: formData.inviteCode.trim().toUpperCase() } : {}),
             faculty: formData.faculty,
             department: formData.department,
             grade: formData.grade,
@@ -467,7 +467,13 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
               </div>
             </div>
           ) : (
-            <AuthField id="inviteCode" label="招待コード" icon={<Key style={{ width: 20, height: 20 }} />} error={errors.inviteCode}>
+            <AuthField
+              id="inviteCode"
+              label="招待コード（任意）"
+              icon={<Key style={{ width: 20, height: 20 }} />}
+              error={errors.inviteCode}
+              hint="団体を新しく作る場合は空のままで大丈夫です"
+            >
               <input
                 id="inviteCode"
                 type="text"
@@ -477,7 +483,6 @@ export function RegistrationForm({ onSwitchToLogin, pendingVerifyEmail, inviteLi
                 style={{ paddingLeft: 48, ...kwErrRing(!!errors.inviteCode) }}
                 placeholder="例: ABC12345"
                 maxLength={12}
-                required
               />
             </AuthField>
           )}
