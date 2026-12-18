@@ -23306,7 +23306,7 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
 // (リマインドと「今週の予定」に出るように)
 async function lineCreateEvent(supabase: any, userId: string, orgId: string,
   p: { date: string; startTime: string; endTime: string; title: string; location: string },
-  groupAttend?: { on: boolean; groupIds: string[] }): Promise<{ id: string } | null> {
+  groupAttend?: { on: boolean; groupIds: string[] }, everyone = false): Promise<{ id: string } | null> {
   const { data: event, error } = await supabase.from('events').insert({
     organization_id: orgId,
     title: p.title,
@@ -23327,7 +23327,14 @@ async function lineCreateEvent(supabase: any, userId: string, orgId: string,
     console.error('LINE event create error:', error);
     return null;
   }
-  const { error: partErr } = await supabase.from('event_participants').insert({ event_id: event.id, user_id: userId });
+  // 全員参加なら団体のメンバー全員を参加者にする (アプリと同じく、メンバー全員が参加者の予定を「全員」とみなす)
+  let ids = [userId];
+  if (everyone) {
+    const { data: members, error: memErr } = await supabase.from('organization_members').select('user_id').eq('organization_id', orgId);
+    if (memErr) console.error('LINE event members error:', memErr);
+    ids = Array.from(new Set([userId, ...(members || []).map((m: any) => String(m.user_id)).filter(Boolean)]));
+  }
+  const { error: partErr } = await supabase.from('event_participants').insert(ids.map((uid) => ({ event_id: event.id, user_id: uid })));
   if (partErr) console.error('LINE event participant error:', partErr);
   return event;
 }
@@ -24344,7 +24351,7 @@ app.post('/make-server-04680042/line/liff/event', async (c) => {
         return c.json({ error: 'このボタンはすでに使われました', code: 'button_used', used: st.used }, 409);
       }
     }
-    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string }, groupAttend);
+    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string }, groupAttend, body?.everyone === true);
     if (!event) {
       // 登録できなかったときは、ボタンをもう一度使えるように戻す
       if (buttonKey) await kv.del(`line_event_button_used:${buttonKey}`).catch(() => {});

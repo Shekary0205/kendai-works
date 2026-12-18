@@ -93,6 +93,8 @@ export function LiffEventForm() {
   const [startTime, setStartTime] = useState(init.start);
   const [endTime, setEndTime] = useState(init.end);
   const [location, setLocation] = useState('');
+  // 全員参加 (団体のメンバー全員を参加者にする)。オフなら登録した本人だけ
+  const [everyone, setEveryone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ title: string; date: string; startTime: string; endTime: string; org: string } | null>(null);
   const [attendMode, setAttendMode] = useState(() => new URLSearchParams(window.location.search).get('a') === 'attend');
@@ -218,7 +220,7 @@ export function LiffEventForm() {
     setSaving(true);
     try {
       const r = await postJson('/line/liff/event', {
-        idToken, organizationId: orgId, title: title.trim(), date, startTime, endTime, location: location.trim(),
+        idToken, organizationId: orgId, title: title.trim(), date, startTime, endTime, location: location.trim(), everyone,
         lineGroupAttend: groupAttend && groupPick.length > 0 && lineGroups.length > 0,
         lineGroupIds: groupAttend ? groupPick.filter((id) => lineGroups.some((g) => g.id === id)) : [],
         ...(buttonKey ? { buttonKey } : {}),
@@ -237,7 +239,7 @@ export function LiffEventForm() {
 
   const again = () => {
     const t = defaultTimes();
-    setTitle(''); setLocation(''); setDate(t.date); setStartTime(t.start); setEndTime(t.end);
+    setTitle(''); setLocation(''); setEveryone(false); setDate(t.date); setStartTime(t.start); setEndTime(t.end);
     applyGroupDefault(orgId, groupsByOrg, fromGroup);
     setSaved(null); setPhase('ready');
   };
@@ -395,6 +397,13 @@ export function LiffEventForm() {
               <input id="liff-loc" className="kw-input" value={location} maxLength={100} onChange={(e) => setLocation(e.target.value)} placeholder="例: 部室" />
             </div>
 
+            <div className="kw-form">
+              <div className="kw-form-row">
+                <label style={{ width: 'auto', flex: 1 }}>全員参加</label>
+                <button type="button" className={`kw-switch${everyone ? ' is-on' : ''}`} aria-label="全員参加" aria-pressed={everyone} onClick={() => setEveryone(!everyone)} />
+              </div>
+            </div>
+
             {lineGroups.length > 0 && (
               <div className="kw-form">
                 <div className="kw-form-row">
@@ -414,7 +423,7 @@ export function LiffEventForm() {
               </div>
             )}
 
-            <p className="kw-sub" style={{ fontSize: 13 }}>登録すると、あなたが参加者になります。ほかの参加者の追加や説明は、アプリで行えます。</p>
+            <p className="kw-sub" style={{ fontSize: 13 }}>{everyone ? '団体のメンバー全員が参加者になります。' : '登録すると、あなたが参加者になります。'}ほかの参加者の追加や説明は、アプリで行えます。</p>
 
             <button type="submit" className="kw-btn is-primary is-block" disabled={saving}>
               {saving ? '登録中...' : '登録する'}
