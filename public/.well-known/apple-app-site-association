@@ -1,0 +1,12 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["83KDPVB2TN.com.kendaiworks.app"],
+        "components": [
+          { "/": "/join/*", "comment": "招待リンクだけを iPhone アプリで開く" }
+        ]
+      }
+    ]
+  }
+}

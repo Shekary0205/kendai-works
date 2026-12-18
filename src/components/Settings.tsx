@@ -2074,7 +2074,7 @@ export function Settings({
               {tempLinks.map((link) => (
                 <div key={link.token} className="kw-row">
                   <span className="kw-row-main">
-                    <b className="kw-ellip">...?invite={link.token.slice(0, 8)}...</b>
+                    <b className="kw-ellip">.../join/{link.token.slice(0, 8)}...</b>
                     <span>有効期限 {formatDate(link.expiresAt)}</span>
                   </span>
                   {copyBtn(copiedLink === link.token ? 'コピー済み' : 'コピー', () => handleCopyLink(link.token))}

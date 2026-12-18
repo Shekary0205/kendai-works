@@ -16,8 +16,22 @@ const TOKEN = '0f8e2b1c-3d4a-4b5c-8d6e-7f8091a2b3c4';
 beforeEach(() => localStorage.clear());
 
 describe('buildInviteUrl', () => {
-  it('ふだんのブラウザで開く印を付ける', () => {
-    expect(m.buildInviteUrl(TOKEN)).toBe(`https://kendai-works.vercel.app/?invite=${TOKEN}&openExternalBrowser=1`);
+  it('アプリで開ける /join/ の形にし、ふだんのブラウザで開く印を付ける', () => {
+    expect(m.buildInviteUrl(TOKEN)).toBe(`https://kendai-works.vercel.app/join/${TOKEN}?openExternalBrowser=1`);
+  });
+});
+
+describe('inviteTokenFromUrl', () => {
+  it('/join/<token> から取り出す', () => {
+    expect(m.inviteTokenFromUrl(`https://kendai-works.vercel.app/join/${TOKEN}?openExternalBrowser=1`)).toBe(TOKEN);
+    expect(m.inviteTokenFromUrl(`https://kendai-works.vercel.app/join/${TOKEN}/`)).toBe(TOKEN);
+  });
+  it('以前の ?invite=<token> からも取り出す', () => {
+    expect(m.inviteTokenFromUrl(`https://kendai-works.vercel.app/?invite=${TOKEN}&openExternalBrowser=1`)).toBe(TOKEN);
+  });
+  it('招待でなければ null', () => {
+    expect(m.inviteTokenFromUrl('https://kendai-works.vercel.app/')).toBeNull();
+    expect(m.inviteTokenFromUrl('https://kendai-works.vercel.app/join/')).toBeNull();
   });
 });
 

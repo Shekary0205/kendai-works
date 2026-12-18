@@ -19,9 +19,28 @@ export function isInviteToken(v: unknown): v is string {
   return typeof v === 'string' && TOKEN_RE.test(v);
 }
 
-/** 招待リンクの URL。LINE のトークで開いても、ふだんのブラウザで開くようにする (LINE の仕様) */
+/** 招待リンクの道 (/join/<token>)。アプリ (Android の App Links・iPhone の Universal Links) はこの道だけを受け取る */
+export const INVITE_PATH_PREFIX = '/join/';
+
+/**
+ * 招待リンクの URL。
+ *  - /join/<token> の形にして、アプリが入っていればアプリで開くようにする
+ *    (以前の /?invite=<token> も引き続き使えるが、こちらはサイトで開く)
+ *  - LINE のトークで開いても、ふだんのブラウザ (アプリが入っていればアプリ) で開くようにする (LINE の仕様)
+ */
 export function buildInviteUrl(token: string, origin: string = window.location.origin): string {
-  return `${origin}/?invite=${encodeURIComponent(token)}&openExternalBrowser=1`;
+  return `${origin}${INVITE_PATH_PREFIX}${encodeURIComponent(token)}?openExternalBrowser=1`;
+}
+
+/** URL (または location) から招待トークンを取り出す。/join/<token> と ?invite=<token> の両方。無ければ null */
+export function inviteTokenFromUrl(url: string | URL): string | null {
+  let u: URL;
+  try { u = typeof url === 'string' ? new URL(url, 'https://x.invalid') : url; } catch { return null; }
+  if (u.pathname.startsWith(INVITE_PATH_PREFIX)) {
+    const rest = u.pathname.slice(INVITE_PATH_PREFIX.length).replace(/\/+$/, '');
+    try { return decodeURIComponent(rest) || null; } catch { return rest || null; }
+  }
+  return u.searchParams.get('invite');
 }
 
 /** LINE アプリの中のブラウザで開いているか (LINE の UA には "Line/13.x.x" が入る) */
