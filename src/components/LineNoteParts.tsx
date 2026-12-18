@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, CalendarDays, Check, ChevronRight, ListChecks, Loader2, MessageSquare, Pencil, Plus, Send, StickyNote, Trash2, Type, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, Check, ChevronRight, ListChecks, Loader2, Pencil, Plus, StickyNote, Trash2, Type, X } from 'lucide-react';
 import { kwToast } from '../utils/kwToast';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
@@ -11,7 +11,7 @@ import {
  * LINEグループのノートの画面部品。アプリ (メニューの「LINE連携」) と LIFF (LINE のトーク画面の上) で共用する。
  *  - NoteListView : ノートの一覧 (グループ名つき)
  *  - NoteEditor   : 作成・編集 (タイトル・本文・回答欄 = 日程 / テキスト / 選択)
- *  - NoteView     : 中身・回答・回答の一覧と集計・コメント
+ *  - NoteView     : 中身・回答・回答の一覧と集計
  */
 
 const FIELD_ICON: Record<NoteFieldType, React.ReactNode> = {
@@ -48,7 +48,6 @@ export function NoteListView({ notes, onOpen, showGroup = true, empty }: {
               <span>{n.authorName}</span>
               <span className="kw-num">{formatNoteTime(n.createdAt)}</span>
               {n.hasForm && <span>回答 {n.responseCount}人{n.answered ? '(回答済み)' : ''}</span>}
-              {n.commentCount > 0 && <span>コメント {n.commentCount}</span>}
             </span>
           </span>
           <ChevronRight className="kw-chev" style={{ alignSelf: 'center' }} />
@@ -232,10 +231,7 @@ export function NoteView({ api, noteId, onEdit, onDeleted, onLoaded }: {
   const [answers, setAnswers] = useState<NoteAnswers>({});
   const [editingAnswer, setEditingAnswer] = useState(false);
   const [sending, setSending] = useState(false);
-  const [comment, setComment] = useState('');
-  const [commenting, setCommenting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleteComment, setDeleteComment] = useState<string | null>(null);
 
   const apply = useCallback((n: NoteDetail) => {
     setNote(n);
@@ -272,19 +268,6 @@ export function NoteView({ api, noteId, onEdit, onDeleted, onLoaded }: {
     } catch (e) {
       kwToast(errText(e, '回答を送れませんでした'), 'error', 5000);
     } finally { setSending(false); }
-  };
-
-  const sendComment = async () => {
-    const text = comment.trim();
-    if (!text || commenting) return;
-    setCommenting(true);
-    try {
-      const r = await api('comment', { noteId: note.id, body: text });
-      apply(r.note);
-      setComment('');
-    } catch (e) {
-      kwToast(errText(e, 'コメントを送れませんでした'), 'error', 5000);
-    } finally { setCommenting(false); }
   };
 
   const optionRow = (multiple: boolean, checked: boolean, label: string, onClick: () => void) => (
@@ -408,35 +391,10 @@ export function NoteView({ api, noteId, onEdit, onDeleted, onLoaded }: {
         </section>
       )}
 
-      {/* コメント */}
-      <section className="kw-sec" style={{ gap: 10 }}>
-        <div className="kw-sec-h"><h2 style={{ display: 'flex', alignItems: 'center', gap: 6 }}><MessageSquare style={{ width: 18, height: 18 }} />コメント <span className="kw-sub kw-num" style={{ fontSize: 14, fontWeight: 500 }}>{note.comments.length}</span></h2></div>
-        {note.comments.length > 0 && (
-          <div className="kw-group">
-            {note.comments.map((cm) => (
-              <div key={cm.id} className="kw-row" style={{ alignItems: 'flex-start' }}>
-                <span className="kw-row-main" style={{ gap: 3 }}>
-                  <span style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                    <b style={{ fontSize: 14 }}>{cm.name}</b>
-                    <span className="kw-sub kw-num" style={{ fontSize: 12 }}>{formatNoteTime(cm.createdAt)}</span>
-                  </span>
-                  <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 15, color: 'var(--kw-text)' }}>{cm.body}</span>
-                </span>
-                {cm.canDelete && <button type="button" className="kw-icon-btn is-bare" aria-label="コメントを削除" onClick={() => setDeleteComment(cm.id)}><Trash2 style={{ width: 18, height: 18 }} /></button>}
-              </div>
-            ))}
-          </div>
-        )}
-        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-          <textarea className="kw-input is-area" rows={2} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="コメントを書く" aria-label="コメント" style={{ flex: 1, minWidth: 0 }} />
-          <button type="button" className="kw-btn is-primary" disabled={!comment.trim() || commenting} onClick={sendComment} aria-label="コメントを送る"><Send />送る</button>
-        </div>
-      </section>
-
       <ConfirmDialog
         isOpen={confirmDelete}
         title="ノートを削除しますか？"
-        message="回答とコメントも消え、元に戻せません。"
+        message="回答も消え、元に戻せません。"
         confirmText="削除"
         danger
         onConfirm={async () => {
@@ -445,20 +403,6 @@ export function NoteView({ api, noteId, onEdit, onDeleted, onLoaded }: {
           catch (e) { kwToast(errText(e, 'ノートを削除できませんでした'), 'error', 5000); }
         }}
         onCancel={() => setConfirmDelete(false)}
-      />
-      <ConfirmDialog
-        isOpen={!!deleteComment}
-        title="コメントを削除しますか？"
-        message="削除すると元に戻せません。"
-        confirmText="削除"
-        danger
-        onConfirm={async () => {
-          const id = deleteComment;
-          setDeleteComment(null);
-          try { const r = await api('uncomment', { noteId: note.id, commentId: id }); apply(r.note); }
-          catch (e) { kwToast(errText(e, 'コメントを削除できませんでした'), 'error', 5000); }
-        }}
-        onCancel={() => setDeleteComment(null)}
       />
     </div>
   );
