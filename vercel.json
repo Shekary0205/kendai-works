@@ -37,6 +37,28 @@
       "destination": "/api/survey-link?token=:token"
     },
     {
+      "source": "/join/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Bb]ot|crawler|spider|facebookexternalhit|line-poker|WhatsApp|Iframely|Embedly|SkypeUriPreview|Pinterest|Mastodon|Bluesky|Notion).*"
+        }
+      ],
+      "destination": "/api/invite-link?token=:token"
+    },
+    {
+      "source": "/join/:token/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Bb]ot|crawler|spider|facebookexternalhit|line-poker|WhatsApp|Iframely|Embedly|SkypeUriPreview|Pinterest|Mastodon|Bluesky|Notion).*"
+        }
+      ],
+      "destination": "/api/invite-link?token=:token"
+    },
+    {
       "source": "/cal/:file",
       "destination": "https://kbqsdmladecqxgejlriq.supabase.co/functions/v1/make-server-04680042/calendar-feed/:file"
     },
