@@ -1147,8 +1147,9 @@ function sumBudgetSpent(rows: any[]): number {
   return (rows || [])
     .filter((e: any) => BUDGET_SPENT_STATUSES.includes(e.status))
     .reduce((sum: number, e: any) => {
-      if (e.status === 'settled') {
-        return sum + Number(e.settled_amount || e.amount);
+      // 決算額 0 円（使わずに全額返金）も決算額として数える。|| だと 0 が申請額に戻ってしまう
+      if (e.status === 'settled' && e.settled_amount != null) {
+        return sum + Number(e.settled_amount);
       }
       return sum + Number(e.amount);
     }, 0);
@@ -19246,7 +19247,7 @@ app.get('/make-server-04680042/accounting/:organizationId/expenses/:expenseId', 
         ...expense,
         amount: Number(expense.amount),
         change_amount: Number(expense.change_amount || 0),
-        settled_amount: expense.settled_amount ? Number(expense.settled_amount) : null,
+        settled_amount: expense.settled_amount != null ? Number(expense.settled_amount) : null,
         budget_item_name: budgetItem?.name || '不明',
         budget_item_fiscal_year: budgetItem?.fiscal_year ?? null,
         category_name: category?.name ?? null,
