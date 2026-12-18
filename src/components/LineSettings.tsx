@@ -49,7 +49,7 @@ async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
-// 設定の「LINEでできること」に並べる項目
+// LINE連携の「LINEでできること」に並べる項目
 const TALK_ROWS: Array<{ label: string; sub: string }> = [
   { label: '予定の確認', sub: 'チャット画面上で予定を確認することができます。' },
   { label: '未回答の日程調整', sub: '未回答の日程調整やアンケートを確認することができます。' },
@@ -70,7 +70,7 @@ const PREF_ROWS: Array<{ key: keyof LinePrefs; label: string; sub: string }> = [
 const defaultBody: React.CSSProperties = { gap: 16, overflowY: 'auto', minHeight: 0, maxWidth: 672, width: '100%', margin: '0 auto' };
 
 /**
- * 設定 > LINE連携。
+ * メニュー > LINE連携 > LINEと連携。
  * 確認コードを LINE の公式アカウントに送ってもらい、本人の LINE と結びつける。届く種類もここで選ぶ。
  */
 export function LineLinkSettings({ bodyStyle }: { bodyStyle?: React.CSSProperties }) {
@@ -284,7 +284,7 @@ export function LineLinkSettings({ bodyStyle }: { bodyStyle?: React.CSSPropertie
 type LineGroup = { id: string; name: string; active: boolean; linkedAt: string; members: number | null; linkedByName?: string; canUnlink?: boolean };
 type GroupCode = { code: string; expiresAt: string; configured: boolean };
 
-/** 設定 > LINEグループ。公式アカウントを入れたグループを、確認コードで団体と結び付ける (団体のメンバーなら誰でも。外せるのは結び付けた人と管理者) */
+/** メニュー > LINE連携 > LINEグループ。公式アカウントを入れたグループを、確認コードで団体と結び付ける (団体のメンバーなら誰でも。外せるのは結び付けた人と管理者) */
 export function LineGroupSettings({ organizationId, bodyStyle }: { organizationId: string; bodyStyle?: React.CSSProperties }) {
   const [groups, setGroups] = useState<LineGroup[] | null>(null);
   const [configured, setConfigured] = useState(true);
@@ -405,6 +405,7 @@ export function LineGroupSettings({ organizationId, bodyStyle }: { organizationI
         </p>
         <ul className="kw-sub" style={{ fontSize: 13, lineHeight: 1.7, margin: 0, paddingLeft: 22, listStyle: 'disc' }}>
           <li>「@KENDAI WORKS イベント」と送ると、予定の登録フォームが開くボタンが届きます。</li>
+          <li>「@KENDAI WORKS ノート」と送ると、ノートを作る・一覧を見るボタンが届きます。日程・テキスト・選択の回答欄を付けられます。</li>
           <li>予定の作成で「LINEグループに出席ボタンを送る」をオンにすると、予定が始まったときに出席ボタンが届きます。押した人の画面で出席が記録されます。</li>
           <li>議事録を登録した際に、グループに議事録のリンクを送信することができます。</li>
         </ul>

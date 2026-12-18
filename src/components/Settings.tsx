@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { buildInviteUrl } from '../utils/inviteLink';
-import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal, Share2, MessageCircle, Users } from 'lucide-react';
+import { User, Bell, Lock, ArrowLeft, Camera, Activity, Key, Copy, CheckCircle2, Clock, UserPlus, Loader2, Smartphone, Building2, Plus, X, Target, Calendar, Trash2, AlertTriangle, Link, Palette, Check, ChevronLeft, ChevronRight, FileText, FileUp, Shield, RefreshCw, Download, CalendarPlus, LayoutGrid, Share, SquarePlus, MoreVertical, MoreHorizontal, Share2, MessageCircle } from 'lucide-react';
 import { APP_URL, APP_SHARE_TEXT, canShareApp, shareApp, openLineShare } from '../utils/shareApp';
 import { useInstallPrompt, promptInstall } from '../utils/installPrompt';
 import { compressImage, AVATAR_OPTIONS } from '../utils/imageCompress';
@@ -32,7 +32,6 @@ import { normalizeNameKana, profileEndpoint } from '../utils/profileSetup';
 import { getCached, writeCache } from '../utils/dataCache';
 import { readTimetablePdf, TimetablePdfError, type TimetablePdfPage } from '../utils/timetablePdf';
 import { CalendarFeedSettings } from './CalendarFeedSettings';
-import { LineGroupSettings, LineLinkSettings } from './LineSettings';
 import { AppleLinkSettings } from './AppleSettings';
 import { canUseAppleSignIn } from '../utils/nativeLogin';
 import { JoinApprovalSetting } from './JoinApprovalSetting';
@@ -56,7 +55,7 @@ interface DeleteRequest {
   status: 'pending' | 'ready';
 }
 
-type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'line' | 'apple' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'lineGroups' | 'install' | 'share';
+type SettingsPage = 'profile' | 'theme' | 'timetable' | 'orgs' | 'goal' | 'busy' | 'notify' | 'apple' | 'join' | 'calendar' | 'orgInfo' | 'invite' | 'install' | 'share';
 
 interface SettingsProps {
   organizationName: string;
@@ -79,7 +78,7 @@ interface SettingsProps {
   fiscalLabel?: string;
   /** 開いたときに最初に出すページ（管理者設定: メンバー管理の「メンバーを招待」から /
    *  通常の設定: ホームの「やること」の「プロフィール」から） */
-  initialPage?: 'invite' | 'profile' | 'line' | null;
+  initialPage?: 'invite' | 'profile' | null;
   onInitialPageUsed?: () => void;
 }
 
@@ -1514,7 +1513,7 @@ export function Settings({
   const pageTitles: Record<SettingsPage, string> = {
     profile: 'プロフィール設定', theme: 'テーマ・外観', orgs: '所属団体', goal: '目標・やりたいこと',
     busy: '忙しさメーター', notify: '通知', join: '他の団体に参加', calendar: 'カレンダーで購読',
-    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', line: 'LINE連携', apple: 'Appleと連携', lineGroups: 'LINEグループ', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
+    timetable: '時間割', orgInfo: '団体の情報', invite: '参加と招待', apple: 'Appleと連携', install: 'ホーム画面に追加', share: 'KENDAI WORKSのリンクを共有',
   };
   // PC で右側に出している項目の行（薄い背景と左の色帯）
   const selStyle: React.CSSProperties = { background: 'var(--kw-p-soft)', boxShadow: 'inset 3px 0 0 var(--kw-p)' };
@@ -1784,9 +1783,7 @@ export function Settings({
     );
 
     if (p === 'calendar') return <CalendarFeedSettings />;
-    if (p === 'line') return <LineLinkSettings bodyStyle={pageBody} />;
     if (p === 'apple') return <AppleLinkSettings bodyStyle={pageBody} />;
-    if (p === 'lineGroups') return <LineGroupSettings organizationId={organizationId} bodyStyle={pageBody} />;
 
     if (p === 'timetable') return (
       <>
@@ -2299,8 +2296,6 @@ export function Settings({
 
           <div className="kw-group">
             {navRow(<Bell style={ic} />, '通知', () => go('notify'), pushNotificationSupported ? (pushNotificationEnabled ? 'プッシュ オン' : 'プッシュ オフ') : undefined, false, on('notify'))}
-            {navRow(<MessageCircle style={ic} />, 'LINE連携', () => go('line'), undefined, false, on('line'))}
-            {navRow(<Users style={ic} />, 'LINEグループ', () => go('lineGroups'), undefined, false, on('lineGroups'))}
             {/* iOS アプリ (部品が入った版) だけ */}
             {canUseAppleSignIn() && navRow(<AppleIcon style={ic} />, 'Appleと連携', () => go('apple'), undefined, false, on('apple'))}
             {navRow(<Lock style={ic} />, 'パスワードを変更', openPasswordReset)}

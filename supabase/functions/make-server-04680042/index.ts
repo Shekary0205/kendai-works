@@ -23,6 +23,10 @@ import {
 } from "./line.ts";
 import { computeGradePromotion, currentAcademicYearJst } from "./grade.ts";
 import { isValidRawNonce, verifyAppleIdentityTokenOnline } from "./apple.ts";
+import {
+  NOTE_BODY_MAX, NOTE_COMMENT_MAX, NOTE_TITLE_MAX, buildNoteAnnounceText, countNoteChoices, isGroupNoteCommand, normalizeNoteFields,
+  validateNoteAnswers, type NoteField,
+} from "./line_notes.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -23338,7 +23342,7 @@ async function lineHandleCommand(supabase: any, replyToken: string, lineUserId: 
   if (!cmd) return false;
   const userId = await lineLinkedUserId(supabase, lineUserId);
   if (!userId) {
-    await lineReply(replyToken, 'この機能は、KENDAI WORKS と連携すると使えます。\nアプリの「設定」→「LINE連携」で表示される6桁の確認コードを、本トークに送信してください。');
+    await lineReply(replyToken, 'この機能は、KENDAI WORKS と連携すると使えます。\nアプリのメニューの「LINE連携」→「LINEと連携」で表示される6桁の確認コードを、本トークに送信してください。');
     return true;
   }
   if (cmd.kind === 'help') { await lineReply(replyToken, LINE_HELP_TEXT); return true; }
@@ -23431,6 +23435,25 @@ async function lineHandleGroupEvent(supabase: any, ev: any) {
         text: '下のボタンで予定の登録フォームが開きます。登録した人が、その予定の参加者になります。',
         // g= は開いたグループ。フォームでは、出席ボタンの送り先としてこのグループを初めから選んでおく
         actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}&g=${encodeURIComponent(groupId)}` }],
+      },
+    }]);
+    return;
+  }
+  if (isGroupNoteCommand(invoked)) {
+    // ノートを作る・一覧を見るボタンを返す (返信なので送信数に数えない)。どちらも LIFF でこのグループを開く
+    const { liffId } = lineLoginEnv();
+    if (!lineLoginConfigured() || !liffId) { await lineReply(ev.replyToken, 'ノートは準備中です。'); return; }
+    const g = encodeURIComponent(groupId);
+    await lineReplyMessages(ev.replyToken, [{
+      type: 'template',
+      altText: 'ノートを作る・見る',
+      template: {
+        type: 'buttons',
+        text: 'このグループのノートです。作ったノートはグループに知らせが届き、メンバーが見たり回答したりできます。',
+        actions: [
+          { type: 'uri', label: 'ノートを作る', uri: `https://liff.line.me/${liffId}?a=note-new&g=${g}` },
+          { type: 'uri', label: 'ノート一覧', uri: `https://liff.line.me/${liffId}?a=notes&g=${g}` },
+        ],
       },
     }]);
     return;
@@ -23585,7 +23608,7 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
   let payload: any = null;
   try { payload = JSON.parse(raw); } catch { return c.json({ success: true }); }
   const supabase = createClient();
-  const guide = '本アカウントでは、確認コード以外のメッセージにはお返事いたしかねます。\n連携をご希望の場合は、KENDAI WORKS の「設定」→「LINE連携」で表示される6桁の確認コードを、本トークに送信してください。';
+  const guide = '本アカウントでは、確認コード以外のメッセージにはお返事いたしかねます。\n連携をご希望の場合は、KENDAI WORKS のメニューの「LINE連携」→「LINEと連携」で表示される6桁の確認コードを、本トークに送信してください。';
   for (const ev of Array.isArray(payload?.events) ? payload.events : []) {
     try {
       // グループのトーク (公式アカウントはすべての発言を受け取る。呼び出されたときだけ返事をする)
@@ -23647,7 +23670,7 @@ app.post('/make-server-04680042/line/webhook', async (c) => {
       }
       await supabase.from('line_link_codes').delete().eq('user_id', row.user_id);
       await kv.del(failKey);
-      await lineReply(ev.replyToken, 'KENDAI WORKS との連携が完了しました。\n今後、KENDAI WORKS からのお知らせを本トークにて配信します。\n配信内容の変更・連携の解除は、アプリの「設定」→「LINE連携」から行えます。');
+      await lineReply(ev.replyToken, 'KENDAI WORKS との連携が完了しました。\n今後、KENDAI WORKS からのお知らせを本トークにて配信します。\n配信内容の変更・連携の解除は、アプリのメニューの「LINE連携」から行えます。');
     } catch (e) {
       console.error('LINE webhook event error:', e);
     }
@@ -24042,7 +24065,7 @@ app.post('/make-server-04680042/line/login', async (c) => {
     const supabase = createClient();
     const userId = await lineLinkedUserIdAny(supabase, lineUserId);
     if (!userId) {
-      return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+      return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、メニューの「LINE連携」で連携してください。', code: 'not_linked' }, 404);
     }
     const { data: u, error: uErr } = await supabase.auth.admin.getUserById(userId);
     const email = u?.user?.email;
@@ -24074,7 +24097,7 @@ app.post('/make-server-04680042/line/login-idtoken', async (c) => {
     const supabase = createClient();
     const userId = await lineLinkedUserIdAny(supabase, lineUserId);
     if (!userId) {
-      return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+      return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。メールアドレスでログインしてから、メニューの「LINE連携」で連携してください。', code: 'not_linked' }, 404);
     }
     return await magicTokenResponse(c, supabase, userId, 'LINE');
   } catch (error) {
@@ -24198,7 +24221,7 @@ app.post('/make-server-04680042/line/liff/orgs', async (c) => {
     if (!lineUserId) return c.json({ error: 'LINEの確認ができませんでした。フォームを閉じて、開き直してください。', code: 'token' }, 401);
     const supabase = createClient();
     const userId = await lineLinkedUserIdAny(supabase, lineUserId);
-    if (!userId) return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。アプリの設定の「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+    if (!userId) return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。アプリのメニューの「LINE連携」で連携してください。', code: 'not_linked' }, 404);
     const organizations = await lineUserOrgs(supabase, userId);
     // 団体ごとの結び付けたLINEグループ (フォームで出席ボタンの送り先を選ぶため)
     const lineGroups: Record<string, Array<{ id: string; name: string }>> = {};
@@ -24264,7 +24287,7 @@ app.post('/make-server-04680042/line/liff/attend', async (c) => {
     const supabase = createClient();
     const userId = await lineLinkedUserIdAny(supabase, lineUserId);
     if (!userId) {
-      return c.json({ error: 'KENDAI WORKS に登録して、設定の「LINE連携」を済ませると、ここから出席できます。', code: 'not_linked' }, 404);
+      return c.json({ error: 'KENDAI WORKS に登録して、メニューの「LINE連携」を済ませると、ここから出席できます。', code: 'not_linked' }, 404);
     }
     const r = await lineAttendCore(supabase, userId, typeof body?.eventId === 'string' ? body.eventId : '');
     return c.json({ success: r.ok, message: r.message, title: r.title || '' }, r.ok ? 200 : 409);
@@ -24272,6 +24295,288 @@ app.post('/make-server-04680042/line/liff/attend', async (c) => {
     console.error('LIFF attend error:', error);
     return c.json({ error: '出席を記録できませんでした。アプリから出席してください。' }, 500);
   }
+});
+
+// ======================================================================
+// LINEグループのノート (LINE のノートと同じく、グループに残しておける投稿。簡単な入力フォームを付けられる)
+//  - グループで「@KENDAI WORKS ノート」と送ると、「ノートを作る」「ノート一覧」のボタンを返す (返信なので送信数に数えない)
+//  - ノートの作成・閲覧・回答・コメントは LIFF (/liff/note) とアプリ (メニューの「LINE連携」) の両方から行う
+//  - 操作の中身は lineNoteOp にまとめ、LIFF は LINE の ID トークン、アプリはログインで本人を確かめる
+// ======================================================================
+type NoteRow = {
+  id: string; organization_id: string; group_id: string; group_name: string; title: string; body: string;
+  fields: NoteField[]; responses_public: boolean; created_by: string | null; created_at: string; updated_at: string;
+};
+const NOTE_COLUMNS = 'id, organization_id, group_id, group_name, title, body, fields, responses_public, created_by, created_at, updated_at';
+const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_PATTERN.test(v);
+class NoteOpError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+function noteLiffUrl(query: string): string {
+  const { liffId } = lineLoginEnv();
+  return liffId ? `https://liff.line.me/${liffId}?${query}` : '';
+}
+
+async function lineNoteOrgRole(supabase: any, userId: string, organizationId: string): Promise<string> {
+  const role = organizationId ? await getOrgMemberRole(supabase, userId, organizationId) : null;
+  if (!role) throw new NoteOpError(403, 'この団体のメンバーではないため、ノートを使えません');
+  return role;
+}
+
+async function lineNoteLoad(supabase: any, userId: string, noteId: unknown): Promise<{ note: NoteRow; role: string }> {
+  if (!isUuid(noteId)) throw new NoteOpError(404, 'ノートが見つかりません');
+  const { data: note } = await supabase.from('line_notes').select(NOTE_COLUMNS).eq('id', noteId).maybeSingle();
+  if (!note) throw new NoteOpError(404, 'ノートが見つかりません。削除された可能性があります。');
+  const role = await lineNoteOrgRole(supabase, userId, note.organization_id);
+  return { note: { ...note, fields: Array.isArray(note.fields) ? note.fields : [] }, role };
+}
+
+// 結び付いているグループと、その団体
+async function lineNoteGroup(supabase: any, groupId: unknown): Promise<{ groupId: string; organizationId: string; groupName: string }> {
+  if (!isLineGroupId(groupId)) throw new NoteOpError(404, 'LINEグループが見つかりません');
+  const { data } = await supabase.from('line_groups').select('organization_id, group_name, active').eq('group_id', groupId).maybeSingle();
+  if (!data) throw new NoteOpError(404, 'このLINEグループは、まだ団体と結び付けられていません');
+  return { groupId, organizationId: data.organization_id, groupName: data.group_name || 'LINEグループ' };
+}
+
+function lineNoteInput(body: any): { title: string; text: string; fields: NoteField[]; responsesPublic: boolean } {
+  const title = typeof body?.title === 'string' ? body.title.replace(/[\r\n\t]+/g, ' ').trim() : '';
+  const text = typeof body?.body === 'string' ? body.body.replace(/\r\n?/g, '\n').trim() : '';
+  if (!title) throw new NoteOpError(400, 'タイトルを入力してください');
+  if (title.length > NOTE_TITLE_MAX) throw new NoteOpError(400, `タイトルは${NOTE_TITLE_MAX}文字までにしてください`);
+  if (text.length > NOTE_BODY_MAX) throw new NoteOpError(400, `本文は${NOTE_BODY_MAX}文字までにしてください`);
+  const { fields, error } = normalizeNoteFields(body?.fields);
+  if (error) throw new NoteOpError(400, error);
+  return { title, text, fields, responsesPublic: body?.responsesPublic !== false };
+}
+
+const profileName = (profiles: Map<string, any>, id: string | null | undefined) =>
+  (id && profiles.get(id)?.user_metadata?.name) || (id ? '名前未設定' : '退会したメンバー');
+
+// 一覧 (団体ごと、またはグループごと)。新しい順に100件まで
+async function lineNoteList(supabase: any, userId: string, filter: { organizationId?: string; groupId?: string }) {
+  let q = supabase.from('line_notes').select('id, organization_id, group_id, group_name, title, fields, created_by, created_at, updated_at')
+    .order('created_at', { ascending: false }).limit(100);
+  q = filter.groupId ? q.eq('group_id', filter.groupId) : q.eq('organization_id', filter.organizationId);
+  const { data, error } = await q;
+  if (error) throw error;
+  const rows = data || [];
+  const ids = rows.map((n: any) => n.id);
+  const [responses, comments, profiles, groups] = await Promise.all([
+    selectRowsIn(supabase, 'line_note_responses', 'note_id, user_id', 'note_id', ids),
+    selectRowsIn(supabase, 'line_note_comments', 'note_id', 'note_id', ids),
+    fetchProfilesMap(supabase, rows.map((n: any) => n.created_by)),
+    // グループ名は結び付けの表の新しい名前を優先する (外したグループはノートに残した名前)
+    selectRowsIn(supabase, 'line_groups', 'group_id, group_name', 'group_id', [...new Set<string>(rows.map((n: any) => n.group_id))]),
+  ]);
+  const gName = new Map<string, string>(groups.map((g: any) => [g.group_id, g.group_name]));
+  return rows.map((n: any) => {
+    const rs = responses.filter((r: any) => r.note_id === n.id);
+    return {
+      id: n.id, title: n.title, groupId: n.group_id, groupName: gName.get(n.group_id) || n.group_name || 'LINEグループ',
+      authorName: profileName(profiles, n.created_by), createdAt: n.created_at, updatedAt: n.updated_at,
+      hasForm: Array.isArray(n.fields) && n.fields.length > 0,
+      responseCount: rs.length, answered: rs.some((r: any) => r.user_id === userId),
+      commentCount: comments.filter((x: any) => x.note_id === n.id).length,
+    };
+  });
+}
+
+// 1件の中身。回答は公開のノートなら全員、非公開なら作成者と管理者だけが全員分を見られる
+async function lineNoteView(supabase: any, userId: string, note: NoteRow, role: string) {
+  const [{ data: responses }, { data: comments }, { data: group }] = await Promise.all([
+    supabase.from('line_note_responses').select('user_id, answers, created_at, updated_at').eq('note_id', note.id).order('created_at', { ascending: true }),
+    supabase.from('line_note_comments').select('id, user_id, body, created_at').eq('note_id', note.id).order('created_at', { ascending: true }).limit(500),
+    supabase.from('line_groups').select('group_name').eq('group_id', note.group_id).maybeSingle(),
+  ]);
+  const rs = responses || [];
+  const cs = comments || [];
+  const isOwner = !!note.created_by && note.created_by === userId;
+  const canSeeAll = note.responses_public || isOwner || role === 'admin';
+  const profiles = await fetchProfilesMap(supabase, [note.created_by, ...cs.map((x: any) => x.user_id), ...(canSeeAll ? rs.map((r: any) => r.user_id) : [])]);
+  const mine = rs.find((r: any) => r.user_id === userId);
+  return {
+    id: note.id, organizationId: note.organization_id, groupId: note.group_id, groupName: group?.group_name || note.group_name || 'LINEグループ',
+    title: note.title, body: note.body, fields: note.fields, responsesPublic: note.responses_public,
+    authorName: profileName(profiles, note.created_by), createdAt: note.created_at, updatedAt: note.updated_at,
+    canEdit: isOwner, canDelete: isOwner || role === 'admin', canSeeAllResponses: canSeeAll,
+    responseCount: rs.length,
+    counts: canSeeAll ? countNoteChoices(note.fields, rs) : null,
+    myAnswers: mine?.answers || null,
+    responses: canSeeAll ? rs.map((r: any) => ({ userId: r.user_id, name: profileName(profiles, r.user_id), answers: r.answers || {}, updatedAt: r.updated_at, mine: r.user_id === userId })) : [],
+    comments: cs.map((x: any) => ({
+      id: x.id, name: profileName(profiles, x.user_id), body: x.body, createdAt: x.created_at, mine: x.user_id === userId,
+      canDelete: x.user_id === userId || isOwner || role === 'admin',
+    })),
+  };
+}
+
+// グループに「ノートを投稿しました」を送る (LIFF から本人のトークとして送れなかったときと、アプリで作ったとき)。1つのノートにつき1回
+async function lineNoteAnnounce(supabase: any, note: NoteRow, authorName: string): Promise<boolean> {
+  const url = noteLiffUrl(`a=note&n=${note.id}`);
+  if (!lineConfigured() || !url) return false;
+  const { data: g } = await supabase.from('line_groups').select('active').eq('group_id', note.group_id).maybeSingle();
+  if (!g?.active) return false;
+  const info = await lineGroupInfo(note.group_id);
+  const { error: claimErr } = await supabase.from('line_group_deliveries').insert({
+    kind: 'note', ref_key: note.id, group_id: note.group_id, organization_id: note.organization_id, member_count: info.count ?? 0, sent_by: note.created_by,
+  });
+  if (claimErr) return false; // 送り済み
+  const text = buildNoteAnnounceText(authorName, note.title, note.fields.length > 0);
+  const r = await lineApi('/v2/bot/message/push', {
+    method: 'POST',
+    retryKey: crypto.randomUUID(),
+    body: {
+      to: note.group_id,
+      messages: [{ type: 'template', altText: clip(text, 400), template: { type: 'buttons', text, actions: [{ type: 'uri', label: note.fields.length > 0 ? 'ノートを開いて回答' : 'ノートを開く', uri: url }] } }],
+    },
+  });
+  if (!r.ok) await supabase.from('line_group_deliveries').delete().eq('kind', 'note').eq('ref_key', note.id).eq('group_id', note.group_id);
+  return r.ok;
+}
+
+async function lineNoteOp(supabase: any, userId: string, body: any): Promise<any> {
+  const op = typeof body?.op === 'string' ? body.op : '';
+  switch (op) {
+    // 団体のノート一覧 (アプリ) / グループのノート一覧 (LIFF)
+    case 'list': {
+      if (body?.groupId) {
+        const g = await lineNoteGroup(supabase, body.groupId);
+        await lineNoteOrgRole(supabase, userId, g.organizationId);
+        return { group: { id: g.groupId, name: g.groupName, organizationId: g.organizationId }, notes: await lineNoteList(supabase, userId, { groupId: g.groupId }) };
+      }
+      const organizationId = typeof body?.organizationId === 'string' ? body.organizationId : '';
+      await lineNoteOrgRole(supabase, userId, organizationId);
+      const { data: groups } = await supabase.from('line_groups').select('group_id, group_name')
+        .eq('organization_id', organizationId).eq('active', true).order('linked_at', { ascending: true });
+      return {
+        notes: await lineNoteList(supabase, userId, { organizationId }),
+        groups: (groups || []).slice(0, 20).map((g: any) => ({ id: g.group_id, name: g.group_name || 'LINEグループ' })),
+      };
+    }
+    case 'get': {
+      const { note, role } = await lineNoteLoad(supabase, userId, body?.noteId);
+      return { note: await lineNoteView(supabase, userId, note, role) };
+    }
+    case 'create': {
+      const g = await lineNoteGroup(supabase, body?.groupId);
+      if (body?.organizationId && body.organizationId !== g.organizationId) throw new NoteOpError(403, 'このLINEグループは、この団体のものではありません');
+      await lineNoteOrgRole(supabase, userId, g.organizationId);
+      const input = lineNoteInput(body);
+      // 同じ人が短い間に作りすぎないように (1時間に20件まで)
+      const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const { count } = await supabase.from('line_notes').select('id', { count: 'exact', head: true }).eq('created_by', userId).gte('created_at', since);
+      if ((count ?? 0) >= 20) throw new NoteOpError(429, 'ノートを続けて作りすぎています。しばらく経ってからお試しください。');
+      const { data: note, error } = await supabase.from('line_notes').insert({
+        organization_id: g.organizationId, group_id: g.groupId, group_name: clip(g.groupName, 100),
+        title: input.title, body: input.text, fields: input.fields, responses_public: input.responsesPublic, created_by: userId,
+      }).select(NOTE_COLUMNS).single();
+      if (error || !note) { console.error('LINE note create error:', error); throw new NoteOpError(500, 'ノートを作れませんでした。時間をおいて、もう一度お試しください。'); }
+      const n: NoteRow = { ...note, fields: input.fields };
+      let announced = false;
+      if (body?.announce === 'server') {
+        const p = await fetchProfilesMap(supabase, [userId]);
+        announced = await lineNoteAnnounce(supabase, n, profileName(p, userId));
+      }
+      return { noteId: n.id, announced };
+    }
+    // LIFF から本人のトークとして送れなかったときに、公式アカウントから知らせる
+    case 'announce': {
+      const { note } = await lineNoteLoad(supabase, userId, body?.noteId);
+      if (note.created_by !== userId) throw new NoteOpError(403, 'グループに知らせられるのは、作成した人だけです');
+      const p = await fetchProfilesMap(supabase, [userId]);
+      return { announced: await lineNoteAnnounce(supabase, note, profileName(p, userId)) };
+    }
+    case 'update': {
+      const { note } = await lineNoteLoad(supabase, userId, body?.noteId);
+      if (note.created_by !== userId) throw new NoteOpError(403, 'ノートを編集できるのは、作成した人だけです');
+      const input = lineNoteInput(body);
+      const { error } = await supabase.from('line_notes').update({
+        title: input.title, body: input.text, fields: input.fields, responses_public: input.responsesPublic, updated_at: new Date().toISOString(),
+      }).eq('id', note.id);
+      if (error) { console.error('LINE note update error:', error); throw new NoteOpError(500, 'ノートを保存できませんでした'); }
+      return { noteId: note.id };
+    }
+    case 'delete': {
+      const { note, role } = await lineNoteLoad(supabase, userId, body?.noteId);
+      if (note.created_by !== userId && role !== 'admin') throw new NoteOpError(403, 'ノートを削除できるのは、作成した人と管理者だけです');
+      const { error } = await supabase.from('line_notes').delete().eq('id', note.id);
+      if (error) { console.error('LINE note delete error:', error); throw new NoteOpError(500, 'ノートを削除できませんでした'); }
+      return {};
+    }
+    case 'respond': {
+      const { note, role } = await lineNoteLoad(supabase, userId, body?.noteId);
+      if (note.fields.length === 0) throw new NoteOpError(400, 'このノートには回答の欄がありません');
+      const { answers, error: invalid } = validateNoteAnswers(note.fields, body?.answers);
+      if (invalid) throw new NoteOpError(400, invalid);
+      if (Object.keys(answers).length === 0) throw new NoteOpError(400, '回答を入力してください');
+      const now = new Date().toISOString();
+      const { error } = await supabase.from('line_note_responses').upsert(
+        { note_id: note.id, user_id: userId, answers, updated_at: now }, { onConflict: 'note_id,user_id' },
+      );
+      if (error) { console.error('LINE note respond error:', error); throw new NoteOpError(500, '回答を送れませんでした'); }
+      return { note: await lineNoteView(supabase, userId, note, role) };
+    }
+    case 'unrespond': {
+      const { note, role } = await lineNoteLoad(supabase, userId, body?.noteId);
+      await supabase.from('line_note_responses').delete().eq('note_id', note.id).eq('user_id', userId);
+      return { note: await lineNoteView(supabase, userId, note, role) };
+    }
+    case 'comment': {
+      const { note, role } = await lineNoteLoad(supabase, userId, body?.noteId);
+      const text = typeof body?.body === 'string' ? body.body.replace(/\r\n?/g, '\n').trim() : '';
+      if (!text) throw new NoteOpError(400, 'コメントを入力してください');
+      if (text.length > NOTE_COMMENT_MAX) throw new NoteOpError(400, `コメントは${NOTE_COMMENT_MAX}文字までにしてください`);
+      const { error } = await supabase.from('line_note_comments').insert({ note_id: note.id, user_id: userId, body: text });
+      if (error) { console.error('LINE note comment error:', error); throw new NoteOpError(500, 'コメントを送れませんでした'); }
+      return { note: await lineNoteView(supabase, userId, note, role) };
+    }
+    case 'uncomment': {
+      const { note, role } = await lineNoteLoad(supabase, userId, body?.noteId);
+      if (!isUuid(body?.commentId)) throw new NoteOpError(404, 'コメントが見つかりません');
+      const { data: cm } = await supabase.from('line_note_comments').select('user_id').eq('id', body.commentId).eq('note_id', note.id).maybeSingle();
+      if (!cm) throw new NoteOpError(404, 'コメントが見つかりません');
+      if (cm.user_id !== userId && note.created_by !== userId && role !== 'admin') throw new NoteOpError(403, 'このコメントは削除できません');
+      await supabase.from('line_note_comments').delete().eq('id', body.commentId);
+      return { note: await lineNoteView(supabase, userId, note, role) };
+    }
+    default:
+      throw new NoteOpError(400, '操作が正しくありません');
+  }
+}
+
+async function lineNoteRespond(c: any, run: () => Promise<any>) {
+  try {
+    return c.json({ success: true, ...(await run()) });
+  } catch (e) {
+    if (e instanceof NoteOpError) return c.json({ error: e.message }, e.status);
+    console.error('LINE note error:', e);
+    return c.json({ error: 'ノートを読み込めませんでした。時間をおいて、もう一度お試しください。' }, 500);
+  }
+}
+
+// アプリ (メニューの「LINE連携」) から
+app.post('/make-server-04680042/line/notes', async (c) => {
+  const user = await lineAuthUser(c);
+  if (!user) return c.json({ error: 'Unauthorized' }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  // アプリで作ったノートは、公式アカウントからグループに知らせる (知らせない選択もできる)
+  if (body?.op === 'create') body.announce = body.announce === false ? 'none' : 'server';
+  return lineNoteRespond(c, () => lineNoteOp(createClient(), user.id, body));
+});
+
+// LINE のトーク画面の上 (LIFF /liff/note) から。本人は LINE の ID トークンで確かめる
+app.post('/make-server-04680042/line/liff/notes', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const lineUserId = await lineVerifyIdToken(body?.idToken);
+  if (!lineUserId) return c.json({ error: 'LINEの確認ができませんでした。画面を閉じて、開き直してください。', code: 'token' }, 401);
+  const supabase = createClient();
+  const userId = await lineLinkedUserIdAny(supabase, lineUserId);
+  if (!userId) return c.json({ error: 'KENDAI WORKS に登録して、メニューの「LINE連携」を済ませると、ノートを使えます。', code: 'not_linked' }, 404);
+  // LIFF の作成は、まず本人のトークとして送る。送れなかったときだけ画面が announce を呼ぶ
+  if (body?.op === 'create') body.announce = 'none';
+  return lineNoteRespond(c, () => lineNoteOp(supabase, userId, body));
 });
 
 Deno.serve(app.fetch);

@@ -25,6 +25,7 @@ import { GoogleDriveSettings } from './GoogleDriveSettings';
 import { requestDriveNewFilesCheck } from '../utils/driveApi';
 import { isNativeApp } from '../utils/nativePushNotification';
 import { GoogleAuth, type GoogleAuthTab } from './GoogleAuth';
+import { LineHub, type LineHubPage } from './LineHub';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
@@ -91,7 +92,7 @@ const isGoogleDriveWebLink = (url?: string | null): url is string =>
   typeof url === 'string' && (url.startsWith('https://docs.google.com/') || url.startsWith('https://drive.google.com/'));
 
 type TabType = 'home' | 'board' | 'calendar' | 'projects' | 'more';
-type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'googleAuth' | 'schedule';
+type MoreSubView = null | 'accounting' | 'survey' | 'equipment' | 'manual' | 'members' | 'settings' | 'adminSettings' | 'drive' | 'googleAuth' | 'schedule' | 'line';
 
 export function Dashboard({
   organizationName,
@@ -141,7 +142,9 @@ export function Dashboard({
   // メンバー管理の「メンバーを招待」から管理者設定を開くときに、最初に出すページ
   const [adminStartPage, setAdminStartPage] = useState<'invite' | null>(null);
   // ホームの「やること」の「プロフィール」から設定を開くときは、最初にプロフィール設定を出す
-  const [settingsStartPage, setSettingsStartPage] = useState<'profile' | 'line' | null>(null);
+  const [settingsStartPage, setSettingsStartPage] = useState<'profile' | null>(null);
+  // メニューの「LINE連携」を開いたときに出すページ (ホームの「LINE連携 未連携」からは連携のページ)
+  const [lineStartPage, setLineStartPage] = useState<LineHubPage | null>(null);
   const [inAccountingSub, setInAccountingSub] = useState(false); // 会計で一覧以外の画面を表示中
   const [inCalendarModal, setInCalendarModal] = useState(false); // スケジュール系モーダル表示中
   const [inProjectModal, setInProjectModal] = useState(false); // プロジェクト系モーダル表示中
@@ -254,7 +257,7 @@ export function Dashboard({
   const [moreSubView, setMoreSubViewState] = useState<MoreSubView>(() => {
     const params = new URLSearchParams(window.location.search);
     const sub = params.get('sub');
-    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'googleAuth', 'schedule'].includes(sub)) {
+    if (sub && ['accounting', 'survey', 'equipment', 'manual', 'members', 'settings', 'drive', 'googleAuth', 'schedule', 'line'].includes(sub)) {
       return sub as MoreSubView;
     }
     return null;
@@ -1535,7 +1538,7 @@ export function Dashboard({
                         <button
                           className="kw-stat"
                           style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }}
-                          onClick={() => { setSettingsStartPage(profileMissing[0].page); setMoreSubView('settings'); }}
+                          onClick={() => { setSettingsStartPage('profile'); setMoreSubView('settings'); }}
                           aria-label={`プロフィールの登録 ${profileMissing.length}件（${profileMissing.map(i => i.label).join('、')}）`}
                         >
                           <span>プロフィールの登録</span><b>{profileMissing.length}<small>件</small></b>
@@ -1545,7 +1548,7 @@ export function Dashboard({
                         <button
                           className="kw-stat"
                           style={{ textAlign: 'left', background: 'var(--kw-surface)', padding: '16px 18px' }}
-                          onClick={() => { setSettingsStartPage('line'); setMoreSubView('settings'); }}
+                          onClick={() => { setLineStartPage('link'); setMoreSubView('line'); }}
                           aria-label="LINE連携がまだです"
                         >
                           <span>LINE連携</span><b style={{ fontSize: 22 }}>未連携</b>
@@ -1873,6 +1876,16 @@ export function Dashboard({
                       </button>
                     </div>
                   )}
+
+                  <section className="kw-sec">
+                    <div className="kw-label">LINE</div>
+                    <div className="kw-group">
+                      <button className="kw-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMoreSubView('line')}>
+                        <span className="kw-row-main"><b>LINE連携</b><span>連携・LINEグループ・ノート</span></span>
+                        <ChevronRight className="kw-chev" />
+                      </button>
+                    </div>
+                  </section>
 
                   <section className="kw-sec">
                     <div className="kw-label">Google連携</div>
@@ -2311,6 +2324,16 @@ export function Dashboard({
             initialTab={googleAuthTab}
             onConfiguredChange={rememberGoogleAuthOn}
             onBack={() => { setGoogleAuthTab(undefined); window.history.back(); }}
+          />
+        </div>
+      )}
+      {activeTab === 'more' && moreSubView === 'line' && (
+        <div data-app-shell="screen" className="fixed inset-0 z-40 overflow-y-auto animate-view-enter" style={{ backgroundColor: 'var(--t-bg, #F3F4F6)', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)', overscrollBehavior: 'contain' }}>
+          <LineHub
+            key={`${organizationId}-${lineStartPage || ''}`}
+            organizationId={organizationId}
+            initialPage={lineStartPage}
+            onBack={() => { setLineStartPage(null); window.history.back(); }}
           />
         </div>
       )}
