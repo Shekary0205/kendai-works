@@ -39,6 +39,7 @@ import {
   getCached,
   writeCache,
   subscribeToCacheUpdate,
+  MEMBERS_CHANGED_EVENT,
 } from '../utils/dataCache';
 import { profileEndpoint, lineStatusEndpoint, profileSetupMissing, pendingGradePromotion, type ProfileSetupItem, type GradePromotion } from '../utils/profileSetup';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
@@ -486,6 +487,39 @@ export function Dashboard({
   interface Member { id: string; name: string; role?: string; position?: string; }
   const [members, setMembers] = useState<Member[]>([]);
 
+  // メンバー一覧は団体を開いたときに一度取るだけだったため、新しいメンバーが加入しても
+  // アプリを開き直すまでスケジュールの参加者などに出なかった。次のときにも取り直す:
+  //  - 更新ボタン / 下に引いて更新 (appRefresh)
+  //  - アプリに戻ってきたとき (前回から30秒以上たっていれば)
+  //  - 「新メンバーが加入しました」の通知が届いたとき (通知は30秒ごとに確認している)
+  //  - メンバー画面などが同じ一覧を取り直して端末の控えが書き換わったとき
+  const applyMembersResult = useCallback((result: any) => {
+    if (result?.currentUserRole) setCurrentUserRole(result.currentUserRole);
+    if (Array.isArray(result?.members)) {
+      setMembers(result.members.map((m: { id: string; name: string; role?: string; position?: string }) => ({
+        id: m.id,
+        name: m.name,
+        role: m.role,
+        position: m.position,
+      })));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const membersFetchedAtRef = useRef(0);
+  const reloadMembers = useCallback(async () => {
+    try {
+      const { data: { session } } = await createClient().auth.getSession();
+      if (!session?.access_token) return;
+      membersFetchedAtRef.current = Date.now();
+      await fetchSWR<any>(
+        endpoints.organizationMembers(organizationId),
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } },
+      ).then(applyMembersResult).catch(() => {});
+    } catch (error) {
+      console.error('Failed to fetch members:', error);
+    }
+  }, [organizationId, applyMembersResult]);
+
   useEffect(() => {
     const fetchMembersAndRole = async () => {
       try {
@@ -499,17 +533,7 @@ export function Dashboard({
         prefetchDashboardData(organizationId, session.access_token);
 
         // 自団体メンバー取得（キャッシュ即表示＋バックグラウンド更新）
-        const applyMembersResult = (result: any) => {
-          if (result?.currentUserRole) setCurrentUserRole(result.currentUserRole);
-          if (result?.members) {
-            setMembers(result.members.map((m: { id: string; name: string; role?: string; position?: string }) => ({
-              id: m.id,
-              name: m.name,
-              role: m.role,
-              position: m.position,
-            })));
-          }
-        };
+        membersFetchedAtRef.current = Date.now();
         await fetchSWR<any>(
           endpoints.organizationMembers(organizationId),
           init,
@@ -524,7 +548,27 @@ export function Dashboard({
       }
     };
     fetchMembersAndRole();
-  }, [organizationId]);
+  }, [organizationId, applyMembersResult]);
+
+  useEffect(() => {
+    // 端末の控えが書き換わったら (この画面や他の画面が取り直したとき) すぐ反映する
+    const unsub = subscribeToCacheUpdate<any>(endpoints.organizationMembers(organizationId), applyMembersResult);
+    const onRefresh = () => { reloadMembers(); };
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - membersFetchedAtRef.current < 30000) return;
+      reloadMembers();
+    };
+    window.addEventListener('appRefresh', onRefresh);
+    window.addEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      unsub();
+      window.removeEventListener('appRefresh', onRefresh);
+      window.removeEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [organizationId, applyMembersResult, reloadMembers]);
 
   // 通知
   const [showNotifications, setShowNotifications] = useState(false);
@@ -689,6 +733,10 @@ export function Dashboard({
       const seen = seenNotificationIdsRef.current;
       if (seen && (data || []).some((n: any) => !seen.has(n.id) && !n.is_read && typeof n.type === 'string' && n.type.startsWith('expense_'))) {
         setAccountingCountsRefreshKey((k) => k + 1);
+      }
+      // 新しいメンバーが加入した通知が届いたら、メンバー一覧と予定 (全員参加の予定の参加者が増えている) を取り直す
+      if (seen && (data || []).some((n: any) => !seen.has(n.id) && n.type === 'new_member')) {
+        try { window.dispatchEvent(new CustomEvent(MEMBERS_CHANGED_EVENT)); } catch { /* noop */ }
       }
       seenNotificationIdsRef.current = new Set((data || []).map((n: any) => n.id));
       setNotifications((data || []).map((n: any) => ({

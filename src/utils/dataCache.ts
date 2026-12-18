@@ -20,6 +20,12 @@ interface CacheEntry<T = unknown> {
 }
 
 const CACHE_PREFIX = 'kw-cache:';
+
+/**
+ * 団体のメンバーが変わった (新しいメンバーが加入した) ことを知らせる window のイベント名。
+ * ダッシュボードが「新メンバーが加入しました」の通知に気づいたときに出し、メンバー一覧・予定・出席の画面が取り直す。
+ */
+export const MEMBERS_CHANGED_EVENT = 'kwMembersChanged';
 const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5分
 
 // 進行中のリクエストを記録（同一URLの重複リクエストを防ぐ）
