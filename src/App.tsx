@@ -20,7 +20,7 @@ import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncSt
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 import { kwToast } from './utils/kwToast';
 import { completeLineLogin, isLineLoginCallback } from './utils/lineLogin';
-import { isInviteToken, savePendingInvite, savePendingInviteToken, clearPendingInvite, dropStalePendingInvite, joinPendingInvite, readPendingInvite } from './utils/inviteLink';
+import { isInviteToken, inviteTokenFromUrl, INVITE_PATH_PREFIX, savePendingInvite, savePendingInviteToken, clearPendingInvite, dropStalePendingInvite, joinPendingInvite, readPendingInvite } from './utils/inviteLink';
 import { LiffEventForm, isLiffEventPath } from './components/LiffEventForm';
 
 type ScreenType = 'welcome' | 'login' | 'register' | 'inviteLanding' | 'passwordReset' | 'updatePassword' | 'organizationSelector' | 'dashboard' | 'scheduleResponse' | 'surveyResponse' | 'liffEvent';
@@ -368,9 +368,12 @@ export default function App() {
 
       // 招待リンクの検出と保存
       // (LINE で送ったリンクに付く openExternalBrowser も URL から消す)
-      const inviteToken = params.get('invite');
-      if (params.has('invite') || params.has('openExternalBrowser')) {
+      // (/join/<token> の形と、以前の ?invite=<token> の形の両方)
+      const inviteToken = inviteTokenFromUrl(window.location.href);
+      const onInvitePath = window.location.pathname.startsWith(INVITE_PATH_PREFIX);
+      if (onInvitePath || params.has('invite') || params.has('openExternalBrowser')) {
         const cleanUrl = new URL(window.location.href);
+        if (onInvitePath) cleanUrl.pathname = '/';
         cleanUrl.searchParams.delete('invite');
         cleanUrl.searchParams.delete('openExternalBrowser');
         window.history.replaceState(null, '', cleanUrl.toString());

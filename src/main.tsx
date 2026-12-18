@@ -19,6 +19,7 @@ import "./styles/kw-themes.css";
 import "./styles/ios-app.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
+import { setupAppLinkListeners } from "./utils/appLinks";
 import { applyTheme, getStoredTheme } from "./utils/theme";
 import { installModalExitAnimations } from "./utils/modalExit";
 import { installStickyDock } from "./utils/stickyDock";
@@ -60,6 +61,14 @@ async function bootstrap() {
   setupNativePushListeners().catch(err => {
     console.warn('[bootstrap] push listener setup failed:', err);
   });
+
+  // アプリが招待リンク (/join/...) で開かれたら、その画面へ移る (中身は utils/appLinks.ts)。
+  // 移るときは読み込み直しになるので、ここでは描かない
+  const movingToLink = await setupAppLinkListeners().catch(err => {
+    console.warn('[bootstrap] app link setup failed:', err);
+    return false;
+  });
+  if (movingToLink) return;
 
   createRoot(document.getElementById("root")!).render(<App />);
   hideNativeSplashWhenReady();

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.kendaiworks.twa",
+      "sha256_cert_fingerprints": [
+        "E2:B5:E5:3E:00:76:5C:F7:2E:93:45:5B:F3:7A:18:85:57:01:88:46:8F:B4:CD:70:CC:22:D1:D9:B0:EC:5F:A7"
+      ]
+    }
+  }
+]
