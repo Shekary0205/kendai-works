@@ -23431,7 +23431,7 @@ async function lineHandleGroupEvent(supabase: any, ev: any) {
       altText: '予定の登録フォームを開く',
       template: {
         type: 'buttons',
-        text: '下のボタンで予定の登録フォームが開きます。このボタンで登録できるのは1件だけです(参加の登録ではありません)。',
+        text: '下のボタンで予定の登録フォームが開きます。登録した人が、その予定の参加者になります。',
         // g= は開いたグループ。フォームでは、出席ボタンの送り先としてこのグループを初めから選んでおく
         actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}&g=${encodeURIComponent(groupId)}&k=${buttonKey}` }],
       },
