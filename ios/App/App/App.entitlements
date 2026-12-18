@@ -6,7 +6,7 @@
 	<string>development</string>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<!-- 招待リンク (https://kendai-works.vercel.app/join/...) をこのアプリで開く (Universal Links)。
+		<!-- 招待リンク (/join/...)・日程調整 (/s/...)・アンケート (/a/...) をこのアプリで開く (Universal Links)。
 		     受け取る道はサイトの public/.well-known/apple-app-site-association で決める -->
 		<string>applinks:kendai-works.vercel.app</string>
 	</array>

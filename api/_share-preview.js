@@ -130,4 +130,4 @@ function createShareLinkHandler({ tag, pathPrefix, appParam, image, linkText, lo
   };
 }
 
-module.exports = { createShareLinkHandler, fetchPublic, formatDeadline };
+module.exports = { createShareLinkHandler, fetchPublic, formatDeadline, buildHtml, safeHost, BOT_RE };
