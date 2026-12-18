@@ -23,6 +23,7 @@ import {
 } from "./line.ts";
 import { computeGradePromotion, currentAcademicYearJst } from "./grade.ts";
 import { isValidRawNonce, verifyAppleIdentityTokenOnline } from "./apple.ts";
+import { pickEveryoneEventIds } from "./everyone_events.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -1548,6 +1549,49 @@ function joinPendingBody(organizationName: string) {
   return { success: false, pending: true, message: msg, error: msg, organizationName };
 }
 
+// 新しく加入したメンバーを、今日以降の「全員参加」の予定 (既存メンバー全員が参加者の予定) に加える。
+// 加入そのものは済んでいるので、ここで失敗しても加入は取り消さず、ログだけ残す。
+async function addNewMemberToEveryoneEvents(supabase: any, organizationId: string, userId: string): Promise<void> {
+  try {
+    const today = jstDate(Date.now());
+    const events: any[] = [];
+    for (let offset = 0; offset < 5000; offset += POSTGREST_MAX_ROWS) {
+      const { data, error } = await supabase
+        .from('events')
+        .select('id, event_date, end_date')
+        .eq('organization_id', organizationId)
+        .or(`event_date.gte.${today},end_date.gte.${today}`)
+        .order('id')
+        .range(offset, offset + POSTGREST_MAX_ROWS - 1);
+      if (error) throw new Error(`events の取得に失敗しました: ${error.message}`);
+      events.push(...(data || []));
+      if (!data || data.length < POSTGREST_MAX_ROWS) break;
+    }
+    if (events.length === 0) return;
+    const { data: memberRows, error: memberErr } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId);
+    if (memberErr) throw new Error(`organization_members の取得に失敗しました: ${memberErr.message}`);
+    const participants = await selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', events.map((e) => e.id));
+    const targetIds = pickEveryoneEventIds(
+      events, participants, (memberRows || []).map((m: any) => m.user_id), userId, today,
+    );
+    for (let i = 0; i < targetIds.length; i += 500) {
+      const rows = targetIds.slice(i, i + 500).map((eventId) => ({ event_id: eventId, user_id: userId }));
+      const { error } = await supabase
+        .from('event_participants')
+        .upsert(rows, { onConflict: 'event_id,user_id', ignoreDuplicates: true });
+      if (error) throw new Error(`event_participants の追加に失敗しました: ${error.message}`);
+    }
+    if (targetIds.length > 0) {
+      console.log(`[EveryoneEvents] added user ${userId} to ${targetIds.length} event(s) in org ${organizationId}`);
+    }
+  } catch (e) {
+    console.error('[EveryoneEvents] failed:', e);
+  }
+}
+
 async function finalizePendingMembership(supabase: any, user: any): Promise<void> {
   if (!user?.email_confirmed_at) return;
   const key = `${PENDING_MEMBERSHIP_PREFIX}${user.id}`;
@@ -1591,6 +1635,7 @@ async function finalizePendingMembership(supabase: any, user: any): Promise<void
       console.error('[Signup] finalize membership error:', memberError);
       return;
     }
+    await addNewMemberToEveryoneEvents(supabase, pending.organizationId, user.id);
 
     const name = pending.name || user.user_metadata?.name || 'メンバー';
     const { data: existingMembers } = await supabase
@@ -2132,6 +2177,7 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
         console.error('Join organization error:', insertError);
         return c.json({ error: '団体への参加に失敗しました' }, 500);
       }
+      await addNewMemberToEveryoneEvents(supabase, inviteData.organizationId, user.id);
 
       // user_metadata.organizations を更新
       const currentOrgs = user.user_metadata?.organizations || [];
@@ -2325,6 +2371,7 @@ app.post("/make-server-04680042/organizations/:organizationId/join-requests/:use
     }
     await supabase.from('organization_join_requests').delete()
       .eq('organization_id', organizationId).eq('user_id', targetId);
+    await addNewMemberToEveryoneEvents(supabase, organizationId, targetId);
 
     // user_metadata.organizations にも入れる (取得失敗時の予備の一覧で使われる)
     let name = reqRow.user_name || 'メンバー';
@@ -17633,6 +17680,7 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
       console.error('Join via invite link error:', insertError);
       return c.json({ error: '団体への参加に失敗しました' }, 500);
     }
+    await addNewMemberToEveryoneEvents(supabase, inviteData.organizationId, user.id);
 
     // user_metadata.organizations を更新
     const currentOrgs = user.user_metadata?.organizations || [];

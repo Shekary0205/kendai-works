@@ -17,7 +17,7 @@ import { useAnimatedModal } from '../hooks/useAnimatedModal';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { UserProfile } from './UserProfile';
 import { DepartmentManagement } from './DepartmentManagement';
-import { getCached, endpoints } from '../utils/dataCache';
+import { getCached, endpoints, fetchSWR, MEMBERS_CHANGED_EVENT } from '../utils/dataCache';
 import { fetchJoinRequests, decideJoinRequest, formatRequestedAt, JoinRequest } from '../utils/joinRequests';
 import { withExplicitFiscalYear, type FiscalYearState } from './FiscalYear';
 
@@ -239,7 +239,11 @@ export function MemberManagement({
   useEffect(() => {
     const onRefresh = () => setMemberRefreshTick(t => t + 1);
     window.addEventListener('appRefresh', onRefresh);
-    return () => window.removeEventListener('appRefresh', onRefresh);
+    window.addEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    return () => {
+      window.removeEventListener('appRefresh', onRefresh);
+      window.removeEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    };
   }, []);
 
   // 参加の承認 (承認制の団体だけ、承認待ちの人がここに並ぶ。管理者のみ)
@@ -332,11 +336,11 @@ export function MemberManagement({
           try {
             const { data: { session } } = await supabase.auth.getSession();
             if (!session) return;
-            const res = await fetch(endpoints.organizationMembers(organizationId), {
+            // fetchSWR を通して端末の控えも書き換える (ダッシュボードのメンバー一覧=スケジュールの参加者などにも反映される)
+            const r = await fetchSWR<any>(endpoints.organizationMembers(organizationId), {
               headers: { Authorization: `Bearer ${session.access_token}` },
             });
-            const r = await res.json();
-            if (res.ok && r.success && Array.isArray(r.members)) {
+            if (r?.success && Array.isArray(r.members)) {
               setMembers(prev => applyBusyness(prev, r.members));
             }
           } catch { /* ignore */ }

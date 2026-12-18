@@ -9,7 +9,7 @@ import { useBackButtonClose } from '../hooks/useBackButtonClose';
 import { Check, ChevronLeft, ChevronRight, Plus, X, Users as UsersIcon, UserPlus, Building2, Send, Pencil, Trash2, Loader2, User, Clock, Calendar as CalendarIcon, MapPin, FileText, CheckSquare, Square, Bell, BellOff, Download, ExternalLink, Link2, Search, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import { prefetch, endpoints, getCached, writeCache } from '../utils/dataCache';
+import { prefetch, endpoints, getCached, writeCache, MEMBERS_CHANGED_EVENT } from '../utils/dataCache';
 import { compareAcademic, academicRank } from '../utils/academicOrder';
 import { PastYearNote, withFiscalYear, type FiscalYearState } from './FiscalYear';
 import { AddToCalendarButton, ShareEventButton } from './AddToCalendar';
@@ -778,7 +778,12 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
       fetchTasks();
     };
     window.addEventListener('appRefresh', onRefresh);
-    return () => window.removeEventListener('appRefresh', onRefresh);
+    // 新しいメンバーが加入すると、全員参加の予定の参加者にサーバーで加えられる
+    window.addEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    return () => {
+      window.removeEventListener('appRefresh', onRefresh);
+      window.removeEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    };
   }, [fetchEvents]);
 
   // イベント作成
