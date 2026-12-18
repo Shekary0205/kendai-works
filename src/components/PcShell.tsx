@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Home, Newspaper, Calendar, Wallet, Folder, FileText, BookOpen, Package, ClipboardList, Clock, Users, LayoutGrid,
-  Link2, KeyRound, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
+  Link2, KeyRound, MessageCircle, Settings, Shield, ChevronsUpDown, ChevronDown, RefreshCw, Bell, LogOut, Check, Plus,
 } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
 import { isNativeApp } from '../utils/nativePushNotification';
@@ -10,7 +10,7 @@ import { isNativeApp } from '../utils/nativePushNotification';
 export type PcNavKey =
   | 'home' | 'board' | 'calendar' | 'accounting' | 'projects'
   | 'minutes' | 'manual' | 'equipment' | 'survey' | 'schedule' | 'members' | 'deptMembers'
-  | 'drive' | 'googleAuth' | 'settings' | 'adminSettings';
+  | 'drive' | 'googleAuth' | 'line' | 'settings' | 'adminSettings';
 
 type Item = { key: PcNavKey; label: string; icon: typeof Home; badge?: number };
 
@@ -64,6 +64,7 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
     { key: 'members', label: 'メンバー管理', icon: Users },
     ...(hasDepartments ? [{ key: 'deptMembers' as const, label: '部門別メンバー', icon: LayoutGrid }] : []),
   ];
+  const line: Item[] = [{ key: 'line', label: 'LINE連携', icon: MessageCircle }];
   const google: Item[] = [
     // Drive はアプリ版では出さない (PC 幅のアプリはまず無いが、念のためそろえる)
     ...(isNativeApp() ? [] : [{ key: 'drive' as const, label: 'Google Drive', icon: Link2 }]),
@@ -126,6 +127,10 @@ export function PcSidebar({ organizationName, organizationId, organizations, act
       <div className="pc-nav is-rest">
         <div className="pc-nav-label">そのほかの機能</div>
         {rest.map(it => row(it, true))}
+      </div>
+      <div className="pc-nav is-rest">
+        <div className="pc-nav-label">LINE</div>
+        {line.map(it => row(it, true))}
       </div>
       <div className="pc-nav is-rest">
         <div className="pc-nav-label">Google連携</div>

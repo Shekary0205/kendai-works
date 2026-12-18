@@ -3,6 +3,7 @@ import { CalendarPlus, Check, CheckCircle, UserCheck } from 'lucide-react';
 import { projectId, publicAnonKey } from '../utils/supabase/info';
 import { fetchLineLoginConfig } from '../utils/lineLogin';
 import { kwToast } from '../utils/kwToast';
+import { LiffNotes } from './LiffNotes';
 
 /**
  * LINE のトーク画面の上に開く予定の登録フォーム (LIFF, /liff/event)。
@@ -12,6 +13,7 @@ import { kwToast } from '../utils/kwToast';
  * ?a=attend&e=予定ID で開いたときは出席の画面になる (グループの出席ボタン)。押した人の画面にだけ結果を出し、
  * グループのトークには何も書き込まない。?o=団体ID は登録フォームの団体を選んでおく (グループの「イベント」)。
  * ?g=グループID は開いたグループ。出席ボタンを送る設定をオンにして、送り先にそのグループだけを選んでおく。
+ * ?a=notes / note-new / note で開いたときは、グループのノート (LiffNotes) になる。
  * ?k=鍵 はグループの登録ボタンごとの鍵。そのボタンで登録できるのは1回だけで、使われたあとに開くと登録された予定名を出す。
  */
 
@@ -31,7 +33,11 @@ type Liff = {
   getIDToken: () => string | null;
   closeWindow: () => void;
   openWindow: (o: { url: string; external?: boolean }) => void;
+  getContext?: () => { type?: string } | null;
+  sendMessages?: (messages: unknown[]) => Promise<void>;
 };
+
+const NOTE_MODES = ['notes', 'note-new', 'note'];
 
 let sdkPromise: Promise<Liff> | null = null;
 function loadLiffSdk(): Promise<Liff> {
@@ -99,6 +105,9 @@ export function LiffEventForm() {
   const [saved, setSaved] = useState<{ title: string; date: string; startTime: string; endTime: string; org: string } | null>(null);
   const [attendMode, setAttendMode] = useState(() => new URLSearchParams(window.location.search).get('a') === 'attend');
   const [attendTitle, setAttendTitle] = useState('');
+  // ノート (a=notes / note-new / note) で開いたとき
+  const [noteStart, setNoteStart] = useState<{ a: string; g: string; n: string } | null>(null);
+  const [liffId, setLiffId] = useState('');
   // 団体ごとの結び付けたLINEグループと、出席ボタンを送るかどうか・送り先
   const [groupsByOrg, setGroupsByOrg] = useState<Record<string, LineGroup[]>>({});
   const [fromGroup, setFromGroup] = useState('');
@@ -131,12 +140,18 @@ export function LiffEventForm() {
         return fail('フォームを開けませんでした。LINEのトーク画面から開き直してください。');
       }
       liffRef.current = liff;
+      setLiffId(config.liffId);
       // LINE の外 (普段のブラウザ) で開いたときは、LINE でログインしてから戻ってくる
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: window.location.href }); return; }
       const idToken = liff.getIDToken();
       if (!idToken) return fail('LINEの確認ができませんでした。フォームを閉じて、開き直してください。');
       // LIFF の URL に付けた値は、init のあとで URL に入る
       const params = new URLSearchParams(window.location.search);
+      const mode = params.get('a') || '';
+      if (NOTE_MODES.includes(mode)) {
+        setNoteStart({ a: mode, g: params.get('g') || '', n: params.get('n') || '' });
+        return;
+      }
       if (params.get('a') === 'attend') {
         setAttendMode(true);
         try {
@@ -272,6 +287,10 @@ export function LiffEventForm() {
     return `${m}月${dd}日(${wd})`;
   };
 
+  if (noteStart && liffRef.current) {
+    return <LiffNotes liff={liffRef.current} liffId={liffId} start={noteStart} onClose={close} onOpenApp={openApp} />;
+  }
+
   return (
     <div className="kw" data-app-shell="liff" style={{ minHeight: '100dvh', overflow: 'visible', paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <main className="kw-body kw-enter" style={{ gap: 16, maxWidth: 560, width: '100%', margin: '0 auto', paddingTop: 20 }}>
@@ -311,7 +330,7 @@ export function LiffEventForm() {
             </p>
             <ol style={{ textAlign: 'left', margin: 0, paddingLeft: 22, listStyle: 'decimal', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <li>KENDAI WORKS に登録して、団体に参加する</li>
-              <li>アプリの「設定」→「LINE連携」を済ませる</li>
+              <li>アプリのメニューの「LINE連携」を済ませる</li>
             </ol>
             <p className="kw-sub" style={{ fontSize: 13 }}>済ませたあとは、このボタンを押すだけで出席できます。今回の出席は、アプリから記録できます。</p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
