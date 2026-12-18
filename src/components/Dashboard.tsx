@@ -589,12 +589,28 @@ export function Dashboard({
     // 設定を閉じたときにも取り直す (LINE連携などを済ませた直後)
   }, [userId, inSettings]);
 
+  // 会計のバッジ件数。以前はタブを切り替えるたびに取り直していた (1日に数百回) ので、
+  // 団体が変わったとき・会計の画面から出たとき (承認や決算をした直後) ・前回から1分以上たったときだけ取り直す。
+  // 支出伺いの新しい通知 (expense_*) が届いたら 1 分を待たずに取り直す (通知は 30 秒ごとに確認している)
+  const accountingCountsFetchedRef = useRef<{ org: string; at: number } | null>(null);
+  const wasInAccountingRef = useRef(false);
+  const [accountingCountsRefreshKey, setAccountingCountsRefreshKey] = useState(0);
+  const lastAccountingRefreshKeyRef = useRef(0);
+  const viewingAccounting = activeTab === 'more' && moreSubView === 'accounting';
   useEffect(() => {
+    const leftAccounting = wasInAccountingRef.current && !viewingAccounting;
+    wasInAccountingRef.current = viewingAccounting;
+    const newExpenseNotification = lastAccountingRefreshKeyRef.current !== accountingCountsRefreshKey;
+    lastAccountingRefreshKeyRef.current = accountingCountsRefreshKey;
+    const last = accountingCountsFetchedRef.current;
+    const fresh = !!last && last.org === organizationId && Date.now() - last.at < 60_000;
+    if (fresh && !leftAccounting && !newExpenseNotification) return;
+    accountingCountsFetchedRef.current = { org: organizationId, at: Date.now() };
     const fetchAccountingCounts = async () => {
       try {
         const supabase = createClient();
         const { data: { session } } = await supabase.auth.getSession();
-        if (!session) return;
+        if (!session) { accountingCountsFetchedRef.current = null; return; }
         const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
         const response = await fetch(`${apiBase}/expense-counts`, {
           headers: { 'Authorization': `Bearer ${session.access_token}` },
@@ -602,13 +618,16 @@ export function Dashboard({
         if (response.ok) {
           const data = await response.json();
           setAccountingBadgeCount((data.mySettlementPendingCount || 0) + (data.pendingApprovalCount || 0));
+        } else {
+          accountingCountsFetchedRef.current = null; // 失敗したら次の切り替えでもう一度取る
         }
       } catch (error) {
+        accountingCountsFetchedRef.current = null;
         console.error('Fetch accounting counts error:', error);
       }
     };
     fetchAccountingCounts();
-  }, [organizationId, activeTab]);
+  }, [organizationId, activeTab, viewingAccounting, accountingCountsRefreshKey]);
 
   // アンケートはリンク回答に統一したため、未回答バッジは表示しない
   const moreBadgeCount = accountingBadgeCount;
@@ -665,6 +684,13 @@ export function Dashboard({
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
       if (error) throw error;
+      // 前回の確認のあとに届いた未読の支出伺いの通知があれば、会計のバッジ件数を取り直す
+      // (最初の取得では比べる相手がないので何もしない。バッジは別に取得している)
+      const seen = seenNotificationIdsRef.current;
+      if (seen && (data || []).some((n: any) => !seen.has(n.id) && !n.is_read && typeof n.type === 'string' && n.type.startsWith('expense_'))) {
+        setAccountingCountsRefreshKey((k) => k + 1);
+      }
+      seenNotificationIdsRef.current = new Set((data || []).map((n: any) => n.id));
       setNotifications((data || []).map((n: any) => ({
         id: n.id, type: n.type, title: n.title, description: n.message,
         timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
@@ -677,7 +703,9 @@ export function Dashboard({
     }
   };
 
+  const seenNotificationIdsRef = useRef<Set<string> | null>(null);
   useEffect(() => {
+    seenNotificationIdsRef.current = null; // 団体が変わったら比べ直さない
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 30000);
     return () => clearInterval(interval);
