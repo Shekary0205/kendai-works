@@ -18264,18 +18264,21 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
   }
 
   try {
-    // 24時間経過した削除申請を自動破棄（予算項目）
+    // 互いに関係しない準備の問い合わせを同時に出す (以前は 1 つずつ順に待っていた)。
+    // - 24時間経過した削除申請の自動破棄 (予算項目・支出伺い。それぞれ「探す → 戻す」の順は保つ)
+    // - 見ている年度
+    // - 本人以外に承認できる人の人数
+    // 自動破棄は状態を変えるので、予算項目と支出伺いの読み取りはこれらが終わってから行う。
     const expiredBudgetCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const { data: expiredBudgetItems } = await supabase
-      .from('budget_items')
-      .select('id, previous_status')
-      .eq('organization_id', organizationId)
-      .eq('status', 'delete_requested')
-      .lt('delete_requested_at', expiredBudgetCutoff);
-
-    // 戻し先のステータスごとに 1 回の update にまとめる (以前は 1 件ずつ直列に update していた)
-    for (const [restoreStatus, ids] of groupIdsByRestoreStatus(expiredBudgetItems, 'approved')) {
-      await supabase
+    const restoreExpiredBudgetItems = async () => {
+      const { data: expiredBudgetItems } = await supabase
+        .from('budget_items')
+        .select('id, previous_status')
+        .eq('organization_id', organizationId)
+        .eq('status', 'delete_requested')
+        .lt('delete_requested_at', expiredBudgetCutoff);
+      // 戻し先のステータスごとに 1 回の update にまとめる
+      await Promise.all(Array.from(groupIdsByRestoreStatus(expiredBudgetItems, 'approved'), ([restoreStatus, ids]) => supabase
         .from('budget_items')
         .update({
           status: restoreStatus,
@@ -18285,19 +18288,16 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
           previous_status: null,
           updated_at: new Date().toISOString(),
         })
-        .in('id', ids);
-    }
-
-    // 24時間経過した削除申請を自動破棄（支出伺い）
-    const { data: expiredExpenses } = await supabase
-      .from('expense_requests')
-      .select('id, previous_status')
-      .eq('organization_id', organizationId)
-      .eq('status', 'delete_requested')
-      .lt('delete_requested_at', expiredBudgetCutoff);
-
-    for (const [restoreStatus, ids] of groupIdsByRestoreStatus(expiredExpenses, 'settlement_pending')) {
-      await supabase
+        .in('id', ids)));
+    };
+    const restoreExpiredExpenses = async () => {
+      const { data: expiredExpenses } = await supabase
+        .from('expense_requests')
+        .select('id, previous_status')
+        .eq('organization_id', organizationId)
+        .eq('status', 'delete_requested')
+        .lt('delete_requested_at', expiredBudgetCutoff);
+      await Promise.all(Array.from(groupIdsByRestoreStatus(expiredExpenses, 'settlement_pending'), ([restoreStatus, ids]) => supabase
         .from('expense_requests')
         .update({
           status: restoreStatus,
@@ -18307,11 +18307,23 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
           previous_status: null,
           updated_at: new Date().toISOString(),
         })
-        .in('id', ids);
-    }
+        .in('id', ids)));
+    };
+    // 画面で「本人以外に承認できる人がいるか」を判断するための人数（管理者・会計担当）
+    const approverQuery = supabase
+      .from('organization_members')
+      .select('role')
+      .eq('organization_id', organizationId)
+      .in('role', ACCOUNTING_APPROVER_ROLES);
+
+    const [, , fiscalYear, { data: approverRows }] = await Promise.all([
+      restoreExpiredBudgetItems(),
+      restoreExpiredExpenses(),
+      resolveListFiscalYear(c, supabase, organizationId),
+      approverQuery,
+    ]);
 
     // 予算項目取得 (見ている年度のものだけ)
-    const fiscalYear = await resolveListFiscalYear(c, supabase, organizationId);
     if (fiscalYear === null) return c.json({ error: '年度の指定が正しくありません' }, 400);
     const { data: items, error } = await supabase
       .from('budget_items')
@@ -18350,12 +18362,6 @@ app.get('/make-server-04680042/accounting/:organizationId/budget-items', async (
       };
     });
 
-    // 画面で「本人以外に承認できる人がいるか」を判断するための人数（管理者・会計担当）
-    const { data: approverRows } = await supabase
-      .from('organization_members')
-      .select('role')
-      .eq('organization_id', organizationId)
-      .in('role', ACCOUNTING_APPROVER_ROLES);
     const approvers = {
       admins: (approverRows || []).filter((r: any) => r.role === 'admin').length,
       accountants: (approverRows || []).filter((r: any) => r.role === 'accountant').length,
@@ -18863,23 +18869,26 @@ app.get('/make-server-04680042/accounting/:organizationId/expense-counts', async
 
     if (!member) return c.json({ error: 'Not a member' }, 403);
 
-    // 自分が作成した決算待ちの件数
-    const { count: mySettlementPendingCount } = await supabase
-      .from('expense_requests')
-      .select('id', { count: 'exact', head: true })
-      .eq('organization_id', organizationId)
-      .eq('created_by', user.id)
-      .eq('status', 'settlement_pending');
-
-    let pendingApprovalCount = 0;
-    if (member.role === 'admin' || member.role === 'accountant') {
-      const { count } = await supabase
+    // 2 つの件数を同時に数える (以前は順に待っていた)
+    const canApprove = member.role === 'admin' || member.role === 'accountant';
+    const [{ count: mySettlementPendingCount }, approvalResult] = await Promise.all([
+      // 自分が作成した決算待ちの件数
+      supabase
         .from('expense_requests')
         .select('id', { count: 'exact', head: true })
         .eq('organization_id', organizationId)
-        .eq('status', 'pending');
-      pendingApprovalCount = count || 0;
-    }
+        .eq('created_by', user.id)
+        .eq('status', 'settlement_pending'),
+      // 承認待ちの件数 (管理者・会計担当だけ)
+      canApprove
+        ? supabase
+          .from('expense_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId)
+          .eq('status', 'pending')
+        : Promise.resolve({ count: 0 }),
+    ]);
+    const pendingApprovalCount = approvalResult.count || 0;
 
     return c.json({
       mySettlementPendingCount: mySettlementPendingCount || 0,

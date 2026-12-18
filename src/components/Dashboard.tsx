@@ -589,12 +589,23 @@ export function Dashboard({
     // 設定を閉じたときにも取り直す (LINE連携などを済ませた直後)
   }, [userId, inSettings]);
 
+  // 会計のバッジ件数。以前はタブを切り替えるたびに取り直していた (1日に数百回) ので、
+  // 団体が変わったとき・会計の画面から出たとき (承認や決算をした直後) ・前回から1分以上たったときだけ取り直す。
+  const accountingCountsFetchedRef = useRef<{ org: string; at: number } | null>(null);
+  const wasInAccountingRef = useRef(false);
+  const viewingAccounting = activeTab === 'more' && moreSubView === 'accounting';
   useEffect(() => {
+    const leftAccounting = wasInAccountingRef.current && !viewingAccounting;
+    wasInAccountingRef.current = viewingAccounting;
+    const last = accountingCountsFetchedRef.current;
+    const fresh = !!last && last.org === organizationId && Date.now() - last.at < 60_000;
+    if (fresh && !leftAccounting) return;
+    accountingCountsFetchedRef.current = { org: organizationId, at: Date.now() };
     const fetchAccountingCounts = async () => {
       try {
         const supabase = createClient();
         const { data: { session } } = await supabase.auth.getSession();
-        if (!session) return;
+        if (!session) { accountingCountsFetchedRef.current = null; return; }
         const apiBase = `https://${projectId}.supabase.co/functions/v1/make-server-04680042/accounting/${organizationId}`;
         const response = await fetch(`${apiBase}/expense-counts`, {
           headers: { 'Authorization': `Bearer ${session.access_token}` },
@@ -602,13 +613,16 @@ export function Dashboard({
         if (response.ok) {
           const data = await response.json();
           setAccountingBadgeCount((data.mySettlementPendingCount || 0) + (data.pendingApprovalCount || 0));
+        } else {
+          accountingCountsFetchedRef.current = null; // 失敗したら次の切り替えでもう一度取る
         }
       } catch (error) {
+        accountingCountsFetchedRef.current = null;
         console.error('Fetch accounting counts error:', error);
       }
     };
     fetchAccountingCounts();
-  }, [organizationId, activeTab]);
+  }, [organizationId, activeTab, viewingAccounting]);
 
   // アンケートはリンク回答に統一したため、未回答バッジは表示しない
   const moreBadgeCount = accountingBadgeCount;
