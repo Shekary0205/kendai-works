@@ -19,7 +19,7 @@ export function isInviteToken(v: unknown): v is string {
   return typeof v === 'string' && TOKEN_RE.test(v);
 }
 
-/** 招待リンクの道 (/join/<token>)。アプリ (Android の App Links・iPhone の Universal Links) はこの道だけを受け取る */
+/** 招待リンクの道 (/join/<token>)。アプリ (Android の App Links・iPhone の Universal Links) はこの道と /s/・/a/ を受け取る */
 export const INVITE_PATH_PREFIX = '/join/';
 
 /**

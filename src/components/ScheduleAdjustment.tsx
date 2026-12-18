@@ -85,7 +85,8 @@ type Filter = 'all' | 'todo' | 'open' | 'closed';
 const base = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
 // 共有リンク: /s/<token>（Vercel の api/schedule-link が OGP を付与し /?schedule=<token> へ転送する。
 // LINE 等のプレビューで「日程調整」のリンクだと分かる）
-const shareUrl = (token: string) => `${window.location.origin}/s/${token}`;
+// LINE のトークで開いても、ふだんのブラウザ (アプリが入っていればアプリ) で開くよう openExternalBrowser=1 を付ける
+const shareUrl = (token: string) => `${window.location.origin}/s/${token}?openExternalBrowser=1`;
 const canNativeShare = typeof navigator !== 'undefined' && typeof (navigator as any).share === 'function';
 
 // 画面の土台（灰色の背景・スクロール・safe-area は Dashboard 側の包みが持つ）

@@ -897,6 +897,26 @@ export default function App() {
     }
   };
 
+  // 承認待ちだった団体が承認されたら、所属団体の一覧を取り直して団体選択画面に出す
+  const handlePendingResolved = async () => {
+    try {
+      const { data: { session } } = await createClient().auth.getSession();
+      if (!session?.access_token) return;
+      const res = await fetch(
+        `https://${projectId}.supabase.co/functions/v1/make-server-04680042/users/organizations`,
+        { headers: { 'Authorization': `Bearer ${session.access_token}` } }
+      );
+      const body = await res.json();
+      const current = userDataRef.current;
+      if (!res.ok || !Array.isArray(body.organizations) || !current) return;
+      const added = body.organizations.filter((o: Organization) => !current.organizations.some((c) => c.id === o.id));
+      setUserDataCached({ ...current, organizations: body.organizations });
+      if (added.length > 0) kwToast(`${added[0].name}への参加が承認されました`, 'info', 4000);
+    } catch (e) {
+      console.error('Failed to re-fetch organizations:', e);
+    }
+  };
+
   const handleOrganizationCreated = (org: Organization) => {
     if (userData) {
       // 組織リストに追加
@@ -1169,6 +1189,7 @@ export default function App() {
           onOrganizationCreated={handleOrganizationCreated}
           onLogout={handleLogout}
           userName={userData.name}
+          onPendingResolved={handlePendingResolved}
         />
         {/* 初回ログインガイドモーダル */}
         {showFirstLoginGuide && (

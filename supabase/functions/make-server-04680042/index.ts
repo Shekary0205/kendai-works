@@ -27,6 +27,7 @@ import {
   NOTE_BODY_MAX, NOTE_COMMENT_MAX, NOTE_TITLE_MAX, buildNoteAnnounceText, countNoteChoices, isGroupNoteCommand, normalizeNoteFields,
   validateNoteAnswers, type NoteField,
 } from "./line_notes.ts";
+import { pickEveryoneEventIds } from "./everyone_events.ts";
 
 // =====================================================
 // Supabase admin client SINGLETON
@@ -1552,6 +1553,49 @@ function joinPendingBody(organizationName: string) {
   return { success: false, pending: true, message: msg, error: msg, organizationName };
 }
 
+// 新しく加入したメンバーを、今日以降の「全員参加」の予定 (既存メンバー全員が参加者の予定) に加える。
+// 加入そのものは済んでいるので、ここで失敗しても加入は取り消さず、ログだけ残す。
+async function addNewMemberToEveryoneEvents(supabase: any, organizationId: string, userId: string): Promise<void> {
+  try {
+    const today = jstDate(Date.now());
+    const events: any[] = [];
+    for (let offset = 0; offset < 5000; offset += POSTGREST_MAX_ROWS) {
+      const { data, error } = await supabase
+        .from('events')
+        .select('id, event_date, end_date')
+        .eq('organization_id', organizationId)
+        .or(`event_date.gte.${today},end_date.gte.${today}`)
+        .order('id')
+        .range(offset, offset + POSTGREST_MAX_ROWS - 1);
+      if (error) throw new Error(`events の取得に失敗しました: ${error.message}`);
+      events.push(...(data || []));
+      if (!data || data.length < POSTGREST_MAX_ROWS) break;
+    }
+    if (events.length === 0) return;
+    const { data: memberRows, error: memberErr } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', organizationId);
+    if (memberErr) throw new Error(`organization_members の取得に失敗しました: ${memberErr.message}`);
+    const participants = await selectRowsIn(supabase, 'event_participants', 'event_id, user_id', 'event_id', events.map((e) => e.id));
+    const targetIds = pickEveryoneEventIds(
+      events, participants, (memberRows || []).map((m: any) => m.user_id), userId, today,
+    );
+    for (let i = 0; i < targetIds.length; i += 500) {
+      const rows = targetIds.slice(i, i + 500).map((eventId) => ({ event_id: eventId, user_id: userId }));
+      const { error } = await supabase
+        .from('event_participants')
+        .upsert(rows, { onConflict: 'event_id,user_id', ignoreDuplicates: true });
+      if (error) throw new Error(`event_participants の追加に失敗しました: ${error.message}`);
+    }
+    if (targetIds.length > 0) {
+      console.log(`[EveryoneEvents] added user ${userId} to ${targetIds.length} event(s) in org ${organizationId}`);
+    }
+  } catch (e) {
+    console.error('[EveryoneEvents] failed:', e);
+  }
+}
+
 async function finalizePendingMembership(supabase: any, user: any): Promise<void> {
   if (!user?.email_confirmed_at) return;
   const key = `${PENDING_MEMBERSHIP_PREFIX}${user.id}`;
@@ -1595,6 +1639,7 @@ async function finalizePendingMembership(supabase: any, user: any): Promise<void
       console.error('[Signup] finalize membership error:', memberError);
       return;
     }
+    await addNewMemberToEveryoneEvents(supabase, pending.organizationId, user.id);
 
     const name = pending.name || user.user_metadata?.name || 'メンバー';
     const { data: existingMembers } = await supabase
@@ -2136,6 +2181,7 @@ app.post("/make-server-04680042/organizations/join", async (c) => {
         console.error('Join organization error:', insertError);
         return c.json({ error: '団体への参加に失敗しました' }, 500);
       }
+      await addNewMemberToEveryoneEvents(supabase, inviteData.organizationId, user.id);
 
       // user_metadata.organizations を更新
       const currentOrgs = user.user_metadata?.organizations || [];
@@ -2329,6 +2375,7 @@ app.post("/make-server-04680042/organizations/:organizationId/join-requests/:use
     }
     await supabase.from('organization_join_requests').delete()
       .eq('organization_id', organizationId).eq('user_id', targetId);
+    await addNewMemberToEveryoneEvents(supabase, organizationId, targetId);
 
     // user_metadata.organizations にも入れる (取得失敗時の予備の一覧で使われる)
     let name = reqRow.user_name || 'メンバー';
@@ -17637,6 +17684,7 @@ app.post("/make-server-04680042/invite-links/join", async (c) => {
       console.error('Join via invite link error:', insertError);
       return c.json({ error: '団体への参加に失敗しました' }, 500);
     }
+    await addNewMemberToEveryoneEvents(supabase, inviteData.organizationId, user.id);
 
     // user_metadata.organizations を更新
     const currentOrgs = user.user_metadata?.organizations || [];
@@ -23262,7 +23310,7 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
 // (リマインドと「今週の予定」に出るように)
 async function lineCreateEvent(supabase: any, userId: string, orgId: string,
   p: { date: string; startTime: string; endTime: string; title: string; location: string },
-  groupAttend?: { on: boolean; groupIds: string[] }): Promise<{ id: string } | null> {
+  groupAttend?: { on: boolean; groupIds: string[] }, everyone = false): Promise<{ id: string } | null> {
   const { data: event, error } = await supabase.from('events').insert({
     organization_id: orgId,
     title: p.title,
@@ -23283,7 +23331,14 @@ async function lineCreateEvent(supabase: any, userId: string, orgId: string,
     console.error('LINE event create error:', error);
     return null;
   }
-  const { error: partErr } = await supabase.from('event_participants').insert({ event_id: event.id, user_id: userId });
+  // 全員参加なら団体のメンバー全員を参加者にする (アプリと同じく、メンバー全員が参加者の予定を「全員」とみなす)
+  let ids = [userId];
+  if (everyone) {
+    const { data: members, error: memErr } = await supabase.from('organization_members').select('user_id').eq('organization_id', orgId);
+    if (memErr) console.error('LINE event members error:', memErr);
+    ids = Array.from(new Set([userId, ...(members || []).map((m: any) => String(m.user_id)).filter(Boolean)]));
+  }
+  const { error: partErr } = await supabase.from('event_participants').insert(ids.map((uid) => ({ event_id: event.id, user_id: uid })));
   if (partErr) console.error('LINE event participant error:', partErr);
   return event;
 }
@@ -23427,14 +23482,17 @@ async function lineHandleGroupEvent(supabase: any, ev: any) {
     // 予定の登録フォーム (LIFF) を開くボタンを返す (返信なので送信数に数えない)。フォームはこのグループの団体を選んだ状態で開く
     const { liffId } = lineLoginEnv();
     if (!lineLoginConfigured() || !liffId) { await lineReply(ev.replyToken, '予定の登録フォームは準備中です。'); return; }
+    // このボタンで登録できるのは1回だけ (k= で見分ける)。参加登録と間違えて何度も押されないように
+    const buttonKey = newLineEventButtonKey();
+    await kv.set(lineEventButtonKvKey(buttonKey), { groupId, organizationId: row.organization_id, createdAt: now, used: null });
     await lineReplyMessages(ev.replyToken, [{
       type: 'template',
       altText: '予定の登録フォームを開く',
       template: {
         type: 'buttons',
-        text: '下のボタンで予定の登録フォームが開きます。登録した人が、その予定の参加者になります。',
+        text: '下のボタンで予定の登録フォームが開きます。このボタンで登録できるのは1件だけです(参加の登録ではありません)。',
         // g= は開いたグループ。フォームでは、出席ボタンの送り先としてこのグループを初めから選んでおく
-        actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}&g=${encodeURIComponent(groupId)}` }],
+        actions: [{ type: 'uri', label: '登録フォームを開く', uri: `https://liff.line.me/${liffId}?o=${encodeURIComponent(row.organization_id)}&g=${encodeURIComponent(groupId)}&k=${buttonKey}` }],
       },
     }]);
     return;
@@ -24213,6 +24271,35 @@ app.post('/make-server-04680042/apple/login', async (c) => {
   }
 });
 
+// グループの「イベント」で返す登録ボタンは1回限り。ボタンごとの鍵を KV に置き、登録したら予定名を書き込む
+type LineEventButton = { groupId: string; organizationId: string; createdAt: string;
+  used: { title: string; date: string; startTime: string; endTime: string; at: string } | null };
+function newLineEventButtonKey(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+function lineEventButtonKvKey(key: string) { return `line_event_button:${key}`; }
+function cleanLineEventButtonKey(v: unknown): string {
+  return typeof v === 'string' && /^[0-9a-f]{24}$/.test(v) ? v : '';
+}
+// 使われたボタンなら、登録された予定 (登録の途中なら used は null のまま 'claimed')
+async function lineEventButtonState(key: string): Promise<{ exists: boolean; claimed: boolean; used: LineEventButton['used'] }> {
+  const [btn, claim] = await Promise.all([
+    kv.get(lineEventButtonKvKey(key)) as Promise<LineEventButton | null>,
+    kv.get(`line_event_button_used:${key}`),
+  ]);
+  return { exists: !!btn, claimed: !!claim || !!btn?.used, used: btn?.used || null };
+}
+// ボタンを使う権利を取る。同時に2人が押しても1人だけが取れるよう、主キーの重複で判定する
+async function claimLineEventButton(supabase: any, key: string, userId: string): Promise<boolean> {
+  const { error } = await supabase.from('kv_store_04680042')
+    .insert({ key: `line_event_button_used:${key}`, value: { userId, at: new Date().toISOString() } });
+  if (!error) return true;
+  if (error.code !== '23505') console.error('LINE event button claim error:', error);
+  return false;
+}
+
 // 予定の登録フォーム: 入っている団体の一覧
 app.post('/make-server-04680042/line/liff/orgs', async (c) => {
   try {
@@ -24222,6 +24309,13 @@ app.post('/make-server-04680042/line/liff/orgs', async (c) => {
     const supabase = createClient();
     const userId = await lineLinkedUserIdAny(supabase, lineUserId);
     if (!userId) return c.json({ error: 'このLINEアカウントは、まだKENDAI WORKSと連携されていません。アプリのメニューの「LINE連携」で連携してください。', code: 'not_linked' }, 404);
+    // グループの登録ボタンから開いたときは、もう使われていないかを先に見る
+    const buttonKey = cleanLineEventButtonKey(body?.buttonKey);
+    if (buttonKey) {
+      const st = await lineEventButtonState(buttonKey);
+      if (!st.exists) return c.json({ error: 'このボタンは使えません。グループでもう一度「@KENDAI WORKS イベント」と送ってください。', code: 'button_missing' }, 404);
+      if (st.claimed) return c.json({ success: false, code: 'button_used', used: st.used });
+    }
     const organizations = await lineUserOrgs(supabase, userId);
     // 団体ごとの結び付けたLINEグループ (フォームで出席ボタンの送り先を選ぶため)
     const lineGroups: Record<string, Array<{ id: string; name: string }>> = {};
@@ -24269,8 +24363,27 @@ app.post('/make-server-04680042/line/liff/event', async (c) => {
       const ids = (own || []).map((g: any) => String(g.group_id));
       if (ids.length > 0) groupAttend = { on: true, groupIds: ids };
     }
-    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string }, groupAttend);
-    if (!event) return c.json({ error: '予定を登録できませんでした。時間をおいて、再度お試しください。' }, 500);
+    // グループの登録ボタン (1回限り) から開いたときは、登録の前に使う権利を取る
+    const buttonKey = cleanLineEventButtonKey(body?.buttonKey);
+    let button: LineEventButton | null = null;
+    if (buttonKey) {
+      button = (await kv.get(lineEventButtonKvKey(buttonKey))) as LineEventButton | null;
+      if (!button) return c.json({ error: 'このボタンは使えません。グループでもう一度「@KENDAI WORKS イベント」と送ってください。', code: 'button_missing' }, 404);
+      if (button.used || !(await claimLineEventButton(supabase, buttonKey, userId))) {
+        const st = await lineEventButtonState(buttonKey);
+        return c.json({ error: 'このボタンはすでに使われました', code: 'button_used', used: st.used }, 409);
+      }
+    }
+    const event = await lineCreateEvent(supabase, userId, orgId, p as { date: string; startTime: string; endTime: string; title: string; location: string }, groupAttend, body?.everyone === true);
+    if (!event) {
+      // 登録できなかったときは、ボタンをもう一度使えるように戻す
+      if (buttonKey) await kv.del(`line_event_button_used:${buttonKey}`).catch(() => {});
+      return c.json({ error: '予定を登録できませんでした。時間をおいて、再度お試しください。' }, 500);
+    }
+    if (buttonKey && button) {
+      await kv.set(lineEventButtonKvKey(buttonKey), { ...button,
+        used: { title: p.title, date: String(p.date), startTime: String(p.startTime), endTime: String(p.endTime), at: new Date().toISOString() } });
+    }
     return c.json({ success: true, eventId: event.id });
   } catch (error) {
     console.error('LIFF event error:', error);

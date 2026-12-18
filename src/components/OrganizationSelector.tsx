@@ -27,6 +27,8 @@ interface OrganizationSelectorProps {
   onOrganizationCreated: (organization: Organization) => void;
   onLogout: () => void;
   userName: string;
+  /** 承認待ちだった団体の申請が無くなった (承認された) ときに呼ぶ。所属団体の一覧を取り直す */
+  onPendingResolved?: () => void | Promise<void>;
 }
 
 export function OrganizationSelector({
@@ -34,7 +36,8 @@ export function OrganizationSelector({
   onSelectOrganization,
   onOrganizationCreated,
   onLogout,
-  userName
+  userName,
+  onPendingResolved,
 }: OrganizationSelectorProps) {
   const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -78,6 +81,29 @@ export function OrganizationSelector({
 
   useEffect(() => { loadPendingJoins(); }, [loadPendingJoins]);
 
+  // 承認待ちがある間は、承認されたらすぐ団体が出るように 20 秒ごと・アプリに戻ったときに確かめる
+  // (以前は団体選択画面を開いたときに一度取るだけで、アプリを開き直すまで承認が反映されなかった)
+  const pendingIdsRef = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const prev = pendingIdsRef.current;
+    const now = new Set(pendingJoins.map(p => p.organizationId));
+    pendingIdsRef.current = now;
+    const resolved = Array.from(prev).some(id => !now.has(id));
+    if (resolved && onPendingResolved) onPendingResolved();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingJoins]);
+  const hasPending = pendingJoins.length > 0;
+  useEffect(() => {
+    if (!hasPending) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') loadPendingJoins(); };
+    const timer = window.setInterval(onVisible, 20000);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [hasPending, loadPendingJoins]);
+
   const handleCancelPending = async () => {
     if (!cancelTarget) return;
     setCancelling(true);
@@ -89,6 +115,7 @@ export function OrganizationSelector({
         { method: 'DELETE', headers: { 'Authorization': `Bearer ${session.access_token}` } }
       );
       if (res.ok) {
+        pendingIdsRef.current.delete(cancelTarget.organizationId); // 取り下げは承認ではない
         setPendingJoins(list => list.filter(p => p.organizationId !== cancelTarget.organizationId));
         kwToast('参加の申請を取り下げました');
       } else {

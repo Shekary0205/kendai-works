@@ -14,6 +14,7 @@ import { LiffNotes } from './LiffNotes';
  * グループのトークには何も書き込まない。?o=団体ID は登録フォームの団体を選んでおく (グループの「イベント」)。
  * ?g=グループID は開いたグループ。出席ボタンを送る設定をオンにして、送り先にそのグループだけを選んでおく。
  * ?a=notes / note-new / note で開いたときは、グループのノート (LiffNotes) になる。
+ * ?k=鍵 はグループの登録ボタンごとの鍵。そのボタンで登録できるのは1回だけで、使われたあとに開くと登録された予定名を出す。
  */
 
 const API = `https://${projectId}.supabase.co/functions/v1/make-server-04680042`;
@@ -73,7 +74,8 @@ function defaultTimes() {
 
 type Org = { id: string; name: string };
 type LineGroup = { id: string; name: string };
-type Phase = 'loading' | 'ready' | 'done' | 'error' | 'attended' | 'notLinked';
+type Phase = 'loading' | 'ready' | 'done' | 'error' | 'attended' | 'notLinked' | 'used';
+type UsedEvent = { title: string; date: string; startTime: string; endTime: string } | null;
 
 async function postJson(path: string, body: unknown) {
   const res = await fetch(`${API}${path}`, {
@@ -97,6 +99,8 @@ export function LiffEventForm() {
   const [startTime, setStartTime] = useState(init.start);
   const [endTime, setEndTime] = useState(init.end);
   const [location, setLocation] = useState('');
+  // 全員参加 (団体のメンバー全員を参加者にする)。オフなら登録した本人だけ
+  const [everyone, setEveryone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ title: string; date: string; startTime: string; endTime: string; org: string } | null>(null);
   const [attendMode, setAttendMode] = useState(() => new URLSearchParams(window.location.search).get('a') === 'attend');
@@ -109,6 +113,9 @@ export function LiffEventForm() {
   const [fromGroup, setFromGroup] = useState('');
   const [groupAttend, setGroupAttend] = useState(false);
   const [groupPick, setGroupPick] = useState<string[]>([]);
+  // グループの登録ボタン (1回限り) の鍵と、使われたときに登録された予定
+  const [buttonKey, setButtonKey] = useState('');
+  const [usedEvent, setUsedEvent] = useState<UsedEvent>(null);
   const lineGroups = groupsByOrg[orgId] || [];
 
   useEffect(() => {
@@ -160,7 +167,11 @@ export function LiffEventForm() {
         return;
       }
       try {
-        const r = await postJson('/line/liff/orgs', { idToken });
+        const k = params.get('k') || '';
+        setButtonKey(k);
+        const r = await postJson('/line/liff/orgs', k ? { idToken, buttonKey: k } : { idToken });
+        if (cancelled) return;
+        if (r.data?.code === 'button_used') { setUsedEvent(r.data?.used || null); setPhase('used'); return; }
         if (!r.ok) return fail(r.data?.error || '団体を読み込めませんでした。');
         const list: Org[] = Array.isArray(r.data?.organizations) ? r.data.organizations : [];
         if (list.length === 0) return fail('団体に参加していないため、予定を登録できません。');
@@ -224,10 +235,13 @@ export function LiffEventForm() {
     setSaving(true);
     try {
       const r = await postJson('/line/liff/event', {
-        idToken, organizationId: orgId, title: title.trim(), date, startTime, endTime, location: location.trim(),
+        idToken, organizationId: orgId, title: title.trim(), date, startTime, endTime, location: location.trim(), everyone,
         lineGroupAttend: groupAttend && groupPick.length > 0 && lineGroups.length > 0,
         lineGroupIds: groupAttend ? groupPick.filter((id) => lineGroups.some((g) => g.id === id)) : [],
+        ...(buttonKey ? { buttonKey } : {}),
       });
+      // 入力しているあいだに、ほかの人が同じボタンで登録した
+      if (r.data?.code === 'button_used') { setUsedEvent(r.data?.used || null); setPhase('used'); return; }
       if (!r.ok) { kwToast(r.data?.error || '予定を登録できませんでした。', 'error', 5000); return; }
       setSaved({ title: title.trim(), date, startTime, endTime, org: orgs.find((o) => o.id === orgId)?.name || '' });
       setPhase('done');
@@ -240,7 +254,7 @@ export function LiffEventForm() {
 
   const again = () => {
     const t = defaultTimes();
-    setTitle(''); setLocation(''); setDate(t.date); setStartTime(t.start); setEndTime(t.end);
+    setTitle(''); setLocation(''); setEveryone(false); setDate(t.date); setStartTime(t.start); setEndTime(t.end);
     applyGroupDefault(orgId, groupsByOrg, fromGroup);
     setSaved(null); setPhase('ready');
   };
@@ -337,8 +351,29 @@ export function LiffEventForm() {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
               <button type="button" className="kw-btn is-primary is-block" onClick={close}>閉じる</button>
-              <button type="button" className="kw-btn is-text" onClick={again}>続けて登録する</button>
+              {/* グループの登録ボタンは1回限りなので、続けての登録は出さない */}
+              {!buttonKey && <button type="button" className="kw-btn is-text" onClick={again}>続けて登録する</button>}
             </div>
+          </div>
+        )}
+
+        {phase === 'used' && (
+          <div className="kw-card" style={{ alignItems: 'center', textAlign: 'center', padding: 32 }} role="status">
+            <span className="kw-ic" style={{ width: 56, height: 56 }}><CalendarPlus style={{ width: 26, height: 26 }} /></span>
+            <h2 className="kw-title" style={{ fontSize: 20 }}>このボタンは使用済みです</h2>
+            {usedEvent ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span className="kw-sub">登録されたイベント</span>
+                <span style={{ fontWeight: 700, fontSize: 18, wordBreak: 'break-word' }}>{usedEvent.title}</span>
+                {usedEvent.date && <span className="kw-sub kw-num">{dateLabel(usedEvent.date)} {usedEvent.startTime}〜{usedEvent.endTime}</span>}
+              </div>
+            ) : (
+              <p className="kw-sub">ほかの人がこのボタンでイベントを登録しています。</p>
+            )}
+            <p className="kw-sub" style={{ fontSize: 13, textAlign: 'left' }}>
+              このボタンはイベントの登録用で、参加の登録ではありません。別のイベントを登録するときは、グループでもう一度「@KENDAI WORKS イベント」と送ってください。
+            </p>
+            <button type="button" className="kw-btn is-tonal" onClick={close}>閉じる</button>
           </div>
         )}
 
@@ -381,6 +416,13 @@ export function LiffEventForm() {
               <input id="liff-loc" className="kw-input" value={location} maxLength={100} onChange={(e) => setLocation(e.target.value)} placeholder="例: 部室" />
             </div>
 
+            <div className="kw-form">
+              <div className="kw-form-row">
+                <label style={{ width: 'auto', flex: 1 }}>全員参加</label>
+                <button type="button" className={`kw-switch${everyone ? ' is-on' : ''}`} aria-label="全員参加" aria-pressed={everyone} onClick={() => setEveryone(!everyone)} />
+              </div>
+            </div>
+
             {lineGroups.length > 0 && (
               <div className="kw-form">
                 <div className="kw-form-row">
@@ -400,7 +442,7 @@ export function LiffEventForm() {
               </div>
             )}
 
-            <p className="kw-sub" style={{ fontSize: 13 }}>登録すると、あなたが参加者になります。ほかの参加者の追加や説明は、アプリで行えます。</p>
+            <p className="kw-sub" style={{ fontSize: 13 }}>{everyone ? '団体のメンバー全員が参加者になります。' : '登録すると、あなたが参加者になります。'}ほかの参加者の追加や説明は、アプリで行えます。</p>
 
             <button type="submit" className="kw-btn is-primary is-block" disabled={saving}>
               {saving ? '登録中...' : '登録する'}

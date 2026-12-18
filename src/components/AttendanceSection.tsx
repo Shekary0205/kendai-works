@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom';
 import { Loader2, CheckCircle2, X, ChevronRight } from 'lucide-react';
 import { createClient } from '../utils/supabase/client';
 import { projectId } from '../utils/supabase/info';
-import { getCached, endpoints } from '../utils/dataCache';
+import { getCached, endpoints, MEMBERS_CHANGED_EVENT } from '../utils/dataCache';
 import { MemberSearchInput, useMemberSearch } from './MemberSearchInput';
 import { useDashboardRealtime } from '../hooks/useDashboardRealtime';
 import { useBackButtonClose } from '../hooks/useBackButtonClose';
@@ -484,7 +484,11 @@ export function AttendanceSection({ organizationId, currentUserId, userRole = 'm
   useEffect(() => {
     const onRefresh = () => fetchOngoingEvents();
     window.addEventListener('appRefresh', onRefresh);
-    return () => window.removeEventListener('appRefresh', onRefresh);
+    window.addEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    return () => {
+      window.removeEventListener('appRefresh', onRefresh);
+      window.removeEventListener(MEMBERS_CHANGED_EVENT, onRefresh);
+    };
   }, [fetchOngoingEvents]);
 
   // 出席者一覧を取得 (モーダルが別イベントに切り替わっていたら結果を捨てる)

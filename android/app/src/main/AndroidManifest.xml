@@ -22,7 +22,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- 招待リンク (https://kendai-works.vercel.app/join/...) をタップしたら、ブラウザではなくこのアプリで開く (App Links)。
+            <!-- 招待リンク (/join/...)・日程調整 (/s/...)・アンケート (/a/...) のリンク (https://kendai-works.vercel.app/...)
+                 をタップしたら、ブラウザではなくこのアプリで開く (App Links)。
+                 トップ (/) は入れない (パスワード再設定や LINE でログインの戻り先がサイトのトップのため)。
                  サイトの public/.well-known/assetlinks.json にこのアプリの署名鍵が載っていることで、確認なしでアプリが開く。
                  受け取った URL への移動は画面側 (src/utils/appLinks.ts) が行う -->
             <intent-filter android:autoVerify="true">
@@ -32,6 +34,8 @@
                 <data android:scheme="https" />
                 <data android:host="kendai-works.vercel.app" />
                 <data android:pathPrefix="/join/" />
+                <data android:pathPrefix="/s/" />
+                <data android:pathPrefix="/a/" />
             </intent-filter>
 
         </activity>
