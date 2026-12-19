@@ -20,6 +20,7 @@ import "./styles/ios-app.css";
 import { initSupabaseStorage } from "./utils/supabase/client";
 import { setupNativePushListeners } from "./utils/nativePushNotification";
 import { setupAppLinkListeners } from "./utils/appLinks";
+import { consumeNotificationLaunchUrl } from "./utils/notificationTarget";
 import { applyTheme, getStoredTheme } from "./utils/theme";
 import { installModalExitAnimations } from "./utils/modalExit";
 import { installStickyDock } from "./utils/stickyDock";
@@ -69,6 +70,10 @@ async function bootstrap() {
     return false;
   });
   if (movingToLink) return;
+
+  // 通知 (LINE のリンク・ブラウザの通知) から開いたときは、開く画面を預けて URL を戻す。
+  // 団体の画面 (Dashboard) が最初の描画でその画面を出す (ホームを一度出してから移ると遅く見えるため)
+  consumeNotificationLaunchUrl();
 
   createRoot(document.getElementById("root")!).render(<App />);
   hideNativeSplashWhenReady();

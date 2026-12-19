@@ -16,6 +16,7 @@ import { useIOSPWA } from './hooks/useIOSPWA';
 import { prefetchDashboardData, clearUserLocalData } from './utils/dataCache';
 import { syncOrgIconVersions, resetOrgIconMemory } from './utils/orgIcon';
 import { setNativePushUserId } from './utils/nativePushNotification';
+import { peekNotificationTap, queueNotificationTap, NOTIFICATION_TAP_EVENT } from './utils/notificationTarget';
 import { resyncWebPushSubscription, cleanupWebPushOnLogout, resetWebPushResyncState, finalizeWebPushLogout, discardWebPushPendingLogout } from './utils/pushNotification';
 import { applyTheme, bindThemeScope, fetchUserTheme, getCachedUserTheme, getThemeChoiceSeq, DEFAULT_THEME } from './utils/theme';
 import { kwToast } from './utils/kwToast';
@@ -103,6 +104,15 @@ function loadCachedUserData(): UserData | null {
 
 function loadCachedOrganization(): Organization | null {
   try {
+    // 別の団体の通知をタップして開いたときは、最初からその団体を出す (一度前の団体を描いてから切り替えると遅い)
+    const tapOrg = peekNotificationTap()?.organizationId;
+    if (tapOrg) {
+      const org = loadCachedUserData()?.organizations.find(o => o.id === tapOrg);
+      if (org) {
+        try { localStorage.setItem(CACHED_ORG_KEY, JSON.stringify(org)); } catch { /* noop */ }
+        return org;
+      }
+    }
     const saved = localStorage.getItem(CACHED_ORG_KEY);
     if (saved) return JSON.parse(saved);
   } catch {}
@@ -129,7 +139,6 @@ export default function App() {
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const isRecoveryModeRef = useRef(false);
   const [showFirstLoginGuide, setShowFirstLoginGuide] = useState(false);
-  const [pendingNotificationLink, setPendingNotificationLink] = useState<string | null>(null);
   const supabase = createClient();
 
   // メール未確認アカウントのログイン時に、認証画面へ渡すメールアドレス
@@ -989,86 +998,45 @@ export default function App() {
     }
   };
 
-  // プッシュ通知からのナビゲーション処理（団体切り替え対応）
-  const handleNotificationFromOutside = useCallback((link: string, orgId?: string) => {
-    if (orgId && selectedOrganization?.id !== orgId) {
-      // 別団体の通知 → 団体切り替え + pendingLink保持
-      const org = userData?.organizations.find(o => o.id === orgId);
-      if (org) {
-        setSelectedOrganization(org);
-        localStorage.setItem('selectedOrganization', JSON.stringify(org));
-        setCurrentScreenState('dashboard');
-      }
+  // 通知のタップ (アプリの通知・ブラウザの通知・LINE のリンク) は utils/notificationTarget.ts に預けられる。
+  // ここでは、別の団体の通知なら団体を切り替えるだけ。開く画面は団体の画面 (Dashboard) が預かり物から開く
+  const applyNotificationTapOrg = useCallback(() => {
+    const tap = peekNotificationTap();
+    if (!tap) return;
+    if (!userData) return; // ログイン前・読み込み中は、預けたまま待つ
+    if (currentScreen !== 'dashboard' && currentScreen !== 'organizationSelector') return;
+    const orgId = tap.organizationId;
+    const org = orgId ? userData.organizations.find(o => o.id === orgId) : null;
+    if (orgId && !org) {
+      // 入っていない団体 (共有された予定のリマインドなど・退出した団体) のときは、今の団体の画面で開く
+      queueNotificationTap({ ...tap, organizationId: null });
+      return;
     }
-    setPendingNotificationLink(link);
-  }, [selectedOrganization, userData]);
+    if (org && (selectedOrganization?.id !== org.id || currentScreen !== 'dashboard')) {
+      setSelectedOrganization(org);
+      try { localStorage.setItem('selectedOrganization', JSON.stringify(org)); } catch { /* ignore */ }
+      setCurrentScreenState('dashboard');
+    } else if (!org && currentScreen === 'organizationSelector' && selectedOrganization) {
+      setCurrentScreenState('dashboard');
+    }
+  }, [userData, selectedOrganization, currentScreen]);
 
-  // Service Workerからのプッシュ通知クリックメッセージを受信（Web Push）
-  // および ネイティブFCM通知タップ時のディープリンクイベントを受信
+  useEffect(() => {
+    applyNotificationTapOrg();
+    window.addEventListener(NOTIFICATION_TAP_EVENT, applyNotificationTapOrg);
+    return () => window.removeEventListener(NOTIFICATION_TAP_EVENT, applyNotificationTapOrg);
+  }, [applyNotificationTapOrg]);
+
+  // ブラウザの通知を、開いているタブで押したとき (public/sw.js がこのタブに知らせる)
   useEffect(() => {
     const handleServiceWorkerMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'NOTIFICATION_CLICK') {
-        const { link, organizationId: orgId } = event.data.notificationData || {};
-        if (link) {
-          handleNotificationFromOutside(link, orgId);
-        }
-      }
+      if (event.data?.type !== 'NOTIFICATION_CLICK') return;
+      const d = event.data.notificationData || {};
+      queueNotificationTap({ link: d.link, type: d.type, relatedId: d.relatedId, senderId: d.senderId, organizationId: d.organizationId });
     };
-
-    // ネイティブFCMタップ時のカスタムイベント
-    const handleNativePushNavigate = (event: Event) => {
-      const detail = (event as CustomEvent).detail || {};
-      const link = detail.link;
-      const orgId = detail.organizationId;
-      if (link) {
-        handleNotificationFromOutside(link, orgId);
-      }
-    };
-
     navigator.serviceWorker?.addEventListener('message', handleServiceWorkerMessage);
-    window.addEventListener('native-push-navigate', handleNativePushNavigate);
-
-    // ★ネイティブ通知タップで起動時: sessionStorage に保存された通知情報を確実に読む
-    const tryProcessPendingNotification = () => {
-      try {
-        const pending = sessionStorage.getItem('pendingNotification');
-        if (pending) {
-          sessionStorage.removeItem('pendingNotification');
-          const data = JSON.parse(pending);
-          if (data?.link) {
-            handleNotificationFromOutside(data.link, data.organizationId || undefined);
-          }
-        }
-      } catch (e) {
-        console.warn('[App] Failed to read pendingNotification:', e);
-      }
-    };
-    tryProcessPendingNotification();
-    // Capacitor が action を遅れて配信するケースに備えて、複数回チェック
-    const t1 = setTimeout(tryProcessPendingNotification, 500);
-    const t2 = setTimeout(tryProcessPendingNotification, 1500);
-    const t3 = setTimeout(tryProcessPendingNotification, 3000);
-
-    // URLパラメータからの遷移（Web新規タブ／ネイティブ通知タップ起動時の互換）
-    const params = new URLSearchParams(window.location.search);
-    const notificationLink = params.get('notificationLink');
-    const notificationOrgId = params.get('notificationOrgId');
-    if (notificationLink) {
-      handleNotificationFromOutside(notificationLink, notificationOrgId || undefined);
-      const url = new URL(window.location.href);
-      url.searchParams.delete('notificationLink');
-      url.searchParams.delete('notificationOrgId');
-      window.history.replaceState(null, '', url.toString());
-    }
-
-    return () => {
-      navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
-      window.removeEventListener('native-push-navigate', handleNativePushNavigate);
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(t3);
-    };
-  }, [handleNotificationFromOutside]);
+    return () => navigator.serviceWorker?.removeEventListener('message', handleServiceWorkerMessage);
+  }, []);
 
   // LINE のトーク画面の上に開く予定の登録フォーム
   if (currentScreen === 'liffEvent') {
@@ -1217,8 +1185,6 @@ export default function App() {
           onOrganizationJoined={handleOrganizationJoined}
           onLeftOrganization={handleOrganizationRemoved}
           onOrganizationRenamed={handleOrganizationRenamed}
-          pendingNotificationLink={pendingNotificationLink}
-          onClearPendingNotificationLink={() => setPendingNotificationLink(null)}
         />
         {/* 初回ログインガイドモーダル */}
         {showFirstLoginGuide && (

@@ -167,6 +167,11 @@ interface AccountingManagementProps {
   onOpenFiscalYear?: () => void;
   initialExpenseId?: string | null;
   onInitialExpenseHandled?: () => void;
+  /** 通知から開く予算項目・収入報告 */
+  initialBudgetId?: string | null;
+  onInitialBudgetHandled?: () => void;
+  initialIncomeId?: string | null;
+  onInitialIncomeHandled?: () => void;
 }
 
 // 予算項目登録は独立したビューではなく、会計管理ヘッダー右上の設定モーダル内のページになった
@@ -311,6 +316,10 @@ export function AccountingManagement({
   onOpenFiscalYear,
   initialExpenseId,
   onInitialExpenseHandled,
+  initialBudgetId,
+  onInitialBudgetHandled,
+  initialIncomeId,
+  onInitialIncomeHandled,
 }: AccountingManagementProps) {
   const [view, setView] = useState<ViewType>('list');
   // 幅 1024px 以上では一覧を表で出す(中身のデータと操作はスマホと同じ)
@@ -760,34 +769,72 @@ export function AccountingManagement({
     setView(fallback);
   };
 
-  // 通知からの支出伺い詳細遷移
+  // 通知からの支出伺い詳細遷移。
+  // 一覧の読み込みを待たずに、すぐ詳細の画面へ移る (中身は届くまで「読み込み中」)。
+  // 以前は一覧の読み込み → 詳細の取得の順に待ってから移っていたため、通知を押してから1秒ほどかかっていた
+  const [openingExpenseId, setOpeningExpenseIdState] = useState<string | null>(null);
+  const openingExpenseIdRef = useRef<string | null>(null);
+  const setOpeningExpenseId = (id: string | null) => { openingExpenseIdRef.current = id; setOpeningExpenseIdState(id); };
   useEffect(() => {
-    if (initialExpenseId && !loading) {
-      const openInitialExpense = async () => {
-        try {
-          const session = await getSession();
-          if (session) {
-            const response = await fetch(`${apiBase}/expenses/${initialExpenseId}`, {
-              headers: { 'Authorization': `Bearer ${session.access_token}` },
-            });
-            if (response.ok) {
-              const result = await response.json();
+    if (!initialExpenseId) return;
+    const id = initialExpenseId;
+    onInitialExpenseHandled?.();
+    const known = searchData?.expenses.find(e => e.id === id) || detailExpenses.find(e => e.id === id);
+    if (known) { openExpenseDetail(known); return; }
+    setSelectedExpense(null);
+    setShowSettlementForm(false);
+    setShowReceipts(false);
+    setOpeningExpenseId(id);
+    // 通知から開いた詳細も履歴に積む（積まないと、戻るで会計画面の外まで戻ってしまう）
+    pushAccViewState('expenseDetail');
+    setView('expenseDetail');
+    (async () => {
+      let ok = false;
+      try {
+        const response = await authedFetch(`${apiBase}/expenses/${id}`);
+        if (response.ok) {
+          const result = await response.json();
+          if (result.expense) {
+            ok = true;
+            if (openingExpenseIdRef.current === id) {
               setSelectedExpense(result.expense);
-              setShowSettlementForm(false);
-              setShowReceipts(false);
-              // 通知から開いた詳細も履歴に積む（積まないと、戻るで会計画面の外まで戻ってしまう）
-              pushAccViewState('expenseDetail');
-              setView('expenseDetail');
+              setOpeningExpenseId(null);
             }
           }
-        } catch (error) {
-          console.error('Fetch initial expense error:', error);
         }
-        onInitialExpenseHandled?.();
-      };
-      openInitialExpense();
-    }
-  }, [initialExpenseId, loading]);
+      } catch (error) {
+        console.error('Fetch initial expense error:', error);
+      }
+      if (!ok && openingExpenseIdRef.current === id) {
+        setOpeningExpenseId(null);
+        kwToast('この支出伺いは開けませんでした（削除された可能性があります）', 'error', 4000);
+        goBackFromView('expenseDetail', 'list');
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialExpenseId]);
+  // 読み込み中に戻ったら、届いた詳細は出さない
+  useEffect(() => {
+    if (view !== 'expenseDetail' && openingExpenseId) setOpeningExpenseId(null);
+  }, [view, openingExpenseId]);
+
+  // 通知からの予算項目: 一覧 (端末の控え) にあればすぐ開く。無ければ読み込み終わりを待つ
+  useEffect(() => {
+    if (!initialBudgetId) return;
+    const item = budgetItems.find(b => b.id === initialBudgetId);
+    if (item) { openBudgetDetail(item); onInitialBudgetHandled?.(); return; }
+    if (!loading) onInitialBudgetHandled?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialBudgetId, budgetItems, loading]);
+
+  // 通知からの収入報告: 一覧 (端末の控え) にあればすぐ開く。無ければ読み込み終わりを待つ
+  useEffect(() => {
+    if (!initialIncomeId) return;
+    const report = incomeApi.incomes.find(r => r.id === initialIncomeId);
+    if (report) { openIncomeDetail(report); onInitialIncomeHandled?.(); return; }
+    if (!incomeApi.loading) { openIncomeList(); onInitialIncomeHandled?.(); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialIncomeId, incomeApi.incomes, incomeApi.loading]);
 
   // 予算項目登録
   const handleCreateBudget = async () => {
@@ -3612,6 +3659,24 @@ export function AccountingManagement({
   }
 
   // ===== ビュー: 支出伺い詳細 =====
+  // 通知から開いた支出伺いの、中身が届くまでの画面 (すぐ詳細の画面へ移るため)
+  if (view === 'expenseDetail' && !selectedExpense && openingExpenseId) {
+    return (
+      <div key="acc-expenseDetail-loading" className={`kw kw-enter${isPc ? ' pc-acc-form' : ''}`} style={isPc ? pcWide(accRoot) : accRoot}>
+        {isPc ? <PcPageHead title="支出伺いの詳細" backLabel="会計" onBack={() => window.history.back()} /> : (
+          <header className="kw-top is-sub" style={accTop}>
+            <button className="kw-icon-btn" aria-label="戻る" onClick={() => window.history.back()}><ChevronLeft /></button>
+            <h1>支出伺いの詳細</h1>
+            <span className="kw-top-space" />
+          </header>
+        )}
+        <main className="kw-body" style={{ display: 'grid', placeItems: 'center', minHeight: '40vh' }}>
+          <Loader2 className="animate-spin" style={{ color: 'var(--kw-p)' }} aria-label="読み込み中" />
+        </main>
+      </div>
+    );
+  }
+
   if (view === 'expenseDetail' && selectedExpense) {
     // 途中決算: 買い出し記録の集計。領収書は買い出し回に紐づくもの(purchase_id有り)と支出伺い直下(無し)に分ける
     const expenseReceipts = (selectedExpense.receipts || []).filter(r => !r.purchase_id);
