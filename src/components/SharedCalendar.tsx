@@ -116,6 +116,9 @@ interface SharedCalendarProps {
   onOpenFiscalYear?: () => void;
   /** PC: スケジュールの画面が表に出ているか。左メニューで別の機能へ移ったら、1画面の予定の詳細を閉じる */
   isActive?: boolean;
+  /** 通知から開く予定 (この予定の詳細を出す) */
+  initialEventId?: string | null;
+  onInitialEventHandled?: () => void;
 }
 
 // 団体リスト（共有先選択用）
@@ -127,7 +130,7 @@ const ORGANIZATIONS = [
   { id: 'org-005', name: '部長会' },
 ];
 
-export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear, isActive = true }: SharedCalendarProps) {
+export function SharedCalendar({ organizationName, organizationId, organizationMembers, currentUserId, userRole = 'member', onNavigateToTask, initialShowTasks = false, onShowTasksChange, onModalOpenChange, fiscal, onOpenFiscalYear, isActive = true, initialEventId, onInitialEventHandled }: SharedCalendarProps) {
   // 幅 1024px 以上では、左に月の表、右に選んだ日の予定を並べる
   const isPc = usePcLayout();
   // PCの月の表は画面の高さに収めるので、升目の高さから出せる帯の数を決める
@@ -1147,6 +1150,43 @@ export function SharedCalendar({ organizationName, organizationId, organizationM
     return out;
   };
 
+
+  // 通知から開く予定: 読み込み済みの月にあればすぐ詳細を出す。無ければその予定の日付だけ調べて、その月へ移ってから出す
+  const initialEventLookupRef = useRef<{ id: string; phase: 'fetching' | 'moved' } | null>(null);
+  useEffect(() => {
+    if (!initialEventId) { initialEventLookupRef.current = null; return; }
+    const found = events.find(e => e.id === initialEventId) || sharedEvents.find(e => e.id === initialEventId);
+    const done = () => { initialEventLookupRef.current = null; onInitialEventHandled?.(); };
+    if (found) {
+      setSelectedEvent(found);
+      setSelectedDate(found.date);
+      setShowEventDetail(true);
+      done();
+      return;
+    }
+    const look = initialEventLookupRef.current?.id === initialEventId ? initialEventLookupRef.current : null;
+    if (look?.phase === 'fetching' || loading) return;
+    // その月へ移って読み込んでも無い (消された・見られない) ときは、スケジュールの画面のままにする
+    if (look?.phase === 'moved') { done(); return; }
+    initialEventLookupRef.current = { id: initialEventId, phase: 'fetching' };
+    (async () => {
+      try {
+        const { data } = await supabase.from('events').select('event_date').eq('id', initialEventId).maybeSingle();
+        if (initialEventLookupRef.current?.id !== initialEventId) return;
+        const d = data?.event_date ? parseDateString(data.event_date) : null;
+        if (d && (d.getFullYear() !== currentDate.getFullYear() || d.getMonth() !== currentDate.getMonth())) {
+          initialEventLookupRef.current = { id: initialEventId, phase: 'moved' };
+          setLoading(true);
+          setCurrentDate(new Date(d.getFullYear(), d.getMonth(), 1));
+          return;
+        }
+        done();
+      } catch {
+        if (initialEventLookupRef.current?.id === initialEventId) done();
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialEventId, events, sharedEvents, loading]);
 
   const handleEventClick = (event: Event, e: React.MouseEvent) => {
     e.stopPropagation();

@@ -17,7 +17,7 @@ import {
   jstDate, reminderDateRange, reminderRefKey, verifyLineSignature,
   LINE_CREATE_HELP_TEXT, LINE_HELP_TEXT, buildEventConfirmText, lineAppUrl, buildEventListText, clip, formatJpDate, listDateRange, parseEventInput,
   parseLineCommand, parsePostbackData, quickLabel, type ListedEvent,
-  addDays, buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery, type DueTask,
+  addDays, buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyLink, lineOpenUrl, type DueTask,
   LINE_APP_URL,
   LINE_GROUP_CODE_TTL_MS, LINE_GROUP_HELP_TEXT, LINE_GROUP_JOIN_TEXT, LINE_GROUP_UNLINKED_TEXT, extractGroupCode, isGroupEventCommand, isLineGroupId, parseGroupInvocation, buildGroupAttendText, isGroupAttendDue,
 } from "./line.ts";
@@ -23005,7 +23005,7 @@ async function lineSendNotification(
   const orgName = await lineOrgName(supabase, organizationId);
   await lineDeliver(supabase, 'notify', `${type}:${relatedId || ''}:${crypto.randomUUID()}`, organizationId, null,
     [{ user_id: userId, line_user_id: l.line_user_id }],
-    buildNotifyText(title, message, orgName, lineAppUrl('', lineNotifyQuery(link))));
+    buildNotifyText(title, message, orgName, lineOpenUrl(lineNotifyLink(type, relatedId, link), organizationId)));
 }
 
 // 担当している案件のタスクの期限が明日なら、前日の 20 時ごろに 1 人 1 通にまとめて送る (cron から)
@@ -23055,7 +23055,7 @@ async function lineSendTaskDue(supabase: any, nowMs: number): Promise<number> {
       if (multiOrg && !orgNames.has(orgId)) orgNames.set(orgId, await lineOrgName(supabase, orgId));
       list.push({ title: it.task.title, projectTitle: it.project.title, orgName: multiOrg ? orgNames.get(orgId) : undefined });
     }
-    const ok = await lineMulticast([linkByUser.get(userId).line_user_id], buildTaskDueText(due, list, lineAppUrl('', 'tab=projects')));
+    const ok = await lineMulticast([linkByUser.get(userId).line_user_id], buildTaskDueText(due, list, lineOpenUrl(toSend.length === 1 ? `task:${toSend[0].task.id}` : 'projects', multiOrg ? null : toSend[0].project.organization_id)));
     if (ok.size === 0) {
       await supabase.from('line_deliveries').delete().eq('kind', 'task_due').eq('user_id', userId).in('ref_key', toSend.map((it) => `${it.task.id}|${due}`));
     } else sent += 1;
@@ -23302,7 +23302,7 @@ async function lineFinishEventDraft(supabase: any, replyToken: string, lineUserI
     ...(p.location ? [`場所: ${p.location}`] : []),
     `団体: ${orgName}`,
     '',
-    `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`,
+    `アプリで見る: ${lineOpenUrl('calendar')}`,
   ].join('\n'));
 }
 

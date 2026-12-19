@@ -10,6 +10,16 @@ export const LINE_APP_URL = 'https://kendai-works.vercel.app/';
 export function lineAppUrl(path = '', query = ''): string {
   return `${LINE_APP_URL}${path}?${query ? `${query}&` : ''}openExternalBrowser=1`;
 }
+
+// 「アプリで見る」のリンク。/open/ はアプリ (iPhone・Android) が受け取る道なので、アプリが入っていればアプリで開く。
+// l = 開く画面 (src/utils/notificationTarget.ts の書き方: accounting:<支出伺いID>、event:<予定ID>、members など)、o = 団体
+export function lineOpenUrl(link: string, organizationId?: string | null): string {
+  const q = new URLSearchParams();
+  q.set('l', link);
+  if (organizationId) q.set('o', organizationId);
+  q.set('openExternalBrowser', '1');
+  return `${LINE_APP_URL}open/?${q.toString()}`;
+}
 // LINE のテキストメッセージは 5,000 文字まで。読みやすさのため本文はもっと短く切る
 export const LINE_TEXT_MAX = 5000;
 // 前日のリマインドを送り始める時刻 (日本時間)
@@ -95,7 +105,7 @@ export function formatJpDate(date: string): string {
 
 export function buildReminderText(
   kind: ReminderKind,
-  ev: ReminderEvent & { title: string; end_date?: string | null; end_time?: string | null; location?: string | null },
+  ev: ReminderEvent & { title: string; end_date?: string | null; end_time?: string | null; location?: string | null; organization_id?: string | null },
   organizationName: string,
 ): string {
   const head = kind === 'remind_day' ? '【明日の予定】' : '【まもなく始まります】';
@@ -110,7 +120,7 @@ export function buildReminderText(
   ];
   if (ev.location && String(ev.location).trim()) lines.push(`場所: ${clip(ev.location, 100)}`);
   if (organizationName) lines.push(`団体: ${clip(organizationName, 60)}`);
-  lines.push('', `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`);
+  lines.push('', `アプリで見る: ${lineOpenUrl(`event:${ev.id}`, ev.organization_id)}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
@@ -142,7 +152,7 @@ export function buildMinuteText(m: MinuteForLine, organizationName: string, send
     if (m.next_actions && m.next_actions.trim()) lines.push('', '■ 次にやること', clip(m.next_actions, 200));
     if (m.announcements && m.announcements.trim()) lines.push('', '■ 連絡事項', clip(m.announcements, 200));
   }
-  lines.push('', `全文はアプリで: ${lineAppUrl()}`);
+  lines.push('', `全文はアプリで: ${lineOpenUrl('minutes')}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
@@ -229,7 +239,7 @@ export function buildEventListText(label: string, from: string, to: string, even
     if (sorted.length > LINE_LIST_MAX) lines.push(`ほか ${sorted.length - LINE_LIST_MAX}件`);
     if (sorted.some((e) => e.participant)) lines.push('', '◎ はあなたが参加者の予定です。');
   }
-  lines.push('', `アプリで見る: ${lineAppUrl('', 'tab=calendar')}`);
+  lines.push('', `アプリで見る: ${lineOpenUrl('calendar')}`);
   return clip(lines.join('\n'), LINE_TEXT_MAX);
 }
 
@@ -367,12 +377,12 @@ export function lineNotifyPrefFor(type: string): LineNotifyPref | null {
   return Object.prototype.hasOwnProperty.call(LINE_NOTIFY_TYPES, type) ? LINE_NOTIFY_TYPES[type] : null;
 }
 
-// 通知のリンク ('accounting' や '/members') → アプリの開く場所
-export function lineNotifyQuery(link: string | null | undefined): string {
+// LINE で送る通知の種類 → アプリで開く画面 (src/utils/notificationTarget.ts と同じ書き方)
+export function lineNotifyLink(type: string, relatedId?: string | null, link?: string | null): string {
+  if (type === 'join_request') return 'members';
+  if (type.startsWith('expense_') && type !== 'expense_deleted' && relatedId) return `accounting:${relatedId}`;
   const l = String(link ?? '').replace(/^\//, '');
-  if (l === 'accounting') return 'tab=more&sub=accounting';
-  if (l === 'members') return 'tab=more&sub=members';
-  return '';
+  return l || 'home';
 }
 
 export function buildNotifyText(title: string, message: string, organizationName: string, url: string): string {

@@ -53,6 +53,9 @@ interface ManualManagementProps {
   currentUserId: string;
   currentUserRole: 'admin' | 'member' | 'accountant' | 'secretary' | 'attendance_manager';
   onModalOpenChange?: (open: boolean) => void;
+  /** 通知から開くマニュアル (読み込めたらこのマニュアルの詳細を出す) */
+  initialManualId?: string | null;
+  onInitialManualHandled?: () => void;
 }
 
 const CATEGORY_COLORS = [
@@ -78,6 +81,8 @@ export function ManualManagement({
   currentUserId,
   currentUserRole,
   onModalOpenChange,
+  initialManualId,
+  onInitialManualHandled,
 }: ManualManagementProps) {
   const [manuals, setManuals] = useState<Manual[]>([]);
   const [categories, setCategories] = useState<ManualCategory[]>([]);
@@ -208,6 +213,15 @@ export function ManualManagement({
       isMounted = false;
     };
   }, [organizationId, filterCategory, supabase]);
+
+  // 通知から開くマニュアル: 一覧が読み込めたら詳細を出す (見つからなければ一覧のまま)
+  useEffect(() => {
+    if (!initialManualId || loading) return;
+    const target = manuals.find(m => m.id === initialManualId);
+    if (target) openDetail(target);
+    onInitialManualHandled?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialManualId, loading, manuals]);
 
   // 初回ロード時にカテゴリ取得
   useEffect(() => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createHmac } from 'node:crypto';
 import {
   buildEventListText, buildMinuteText, buildReminderText, dueReminderKinds, extractLinkCode, jstToMs, lineAppUrl, listDateRange,
-  buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyQuery,
+  buildNotifyText, buildTaskDueText, isTaskDueWindow, lineNotifyPrefFor, lineNotifyLink, lineOpenUrl,
   parseEventInput, parseLineCommand, parsePostbackData, reminderRefKey, verifyLineSignature,
   extractGroupCode, isLineGroupId, parseGroupInvocation,
   buildGroupAttendText, isGroupAttendDue,
@@ -64,7 +64,7 @@ describe('文面', () => {
     expect(t).toContain('【明日の予定】定例会');
     expect(t).toContain('12月2日(水) 18:00〜19:30');
     expect(t).toContain('場所: 3号館');
-    expect(t).toContain('?tab=calendar');
+    expect(t).toContain('https://kendai-works.vercel.app/open/?l=event%3A');
   });
   it('議事録は長い本文を切る', () => {
     const t = buildMinuteText({ title: '第3回', meeting_date: '2026-12-01T03:00:00Z', today_content: 'あ'.repeat(1000) }, '学友会', '山田');
@@ -160,9 +160,12 @@ describe('アプリ内通知と同時に LINE で送るもの', () => {
     expect(lineNotifyPrefFor('toString')).toBeNull();
   });
   it('開く場所と文面', () => {
-    expect(lineNotifyQuery('accounting')).toBe('tab=more&sub=accounting');
-    expect(lineNotifyQuery('/members')).toBe('tab=more&sub=members');
-    expect(lineNotifyQuery(undefined)).toBe('');
+    expect(lineNotifyLink('expense_submitted', 'e1', 'accounting')).toBe('accounting:e1');
+    expect(lineNotifyLink('expense_settled', 'e2', 'accounting')).toBe('accounting:e2');
+    expect(lineNotifyLink('join_request', undefined, '/members')).toBe('members');
+    expect(lineNotifyLink('expense_submitted', undefined, 'accounting')).toBe('accounting');
+    expect(lineOpenUrl('accounting:e1', 'org1')).toBe('https://kendai-works.vercel.app/open/?l=accounting%3Ae1&o=org1&openExternalBrowser=1');
+    expect(lineOpenUrl('calendar')).toBe('https://kendai-works.vercel.app/open/?l=calendar&openExternalBrowser=1');
     const text = buildNotifyText('支出伺いの承認依頼', '山田さんが「備品」を提出しました', '剣道部', 'https://x/');
     expect(text).toBe('【支出伺いの承認依頼】\n山田さんが「備品」を提出しました\n団体: 剣道部\n\nアプリで見る: https://x/');
   });

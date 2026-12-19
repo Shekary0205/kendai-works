@@ -36,6 +36,8 @@
                 <data android:pathPrefix="/join/" />
                 <data android:pathPrefix="/s/" />
                 <data android:pathPrefix="/a/" />
+                <!-- LINE の知らせの「アプリで見る」(開く画面は ?l=。src/utils/notificationTarget.ts) -->
+                <data android:pathPrefix="/open/" />
             </intent-filter>
 
         </activity>

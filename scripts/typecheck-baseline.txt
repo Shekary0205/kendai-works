@@ -5,6 +5,4 @@ src/app/page.tsx: error TS2322: Type '{ id: string; name: string; role?: "admin"
 src/app/page.tsx: error TS2739: Type '{ organizationName: string; userName: string; onBackToOrganizationSelector: () => void; onLogout: () => Promise<void>; onPasswordReset: () => void; }' is missing the following properties from type 'DashboardProps': organizationId, userId
 src/components/AccountingIncome.tsx: error TS2322: Type 'Dispatch<SetStateAction<"御中" | "様">>' is not assignable to type '(v: string) => void'.
 src/components/Dashboard.tsx: error TS2322: Type '"admin" | "member" | "accountant" | "secretary" | "attendance_manager"' is not assignable to type '"admin" | "member"'.
-src/components/Dashboard.tsx: error TS2367: This comparison appears to be unintentional because the types '"message" | "member" | "task" | "schedule" | "survey" | "chat_message" | "task_assigned" | "task_comment" | "comment" | "mention"' and '"board_comment"' have no overlap.
-src/components/Dashboard.tsx: error TS2367: This comparison appears to be unintentional because the types '"message" | "member" | "task" | "schedule" | "survey" | "chat_message" | "task_assigned" | "task_comment" | "comment" | "mention"' and '"board_post"' have no overlap.
 src/utils/pushNotification.ts: error TS2322: Type 'Uint8Array<ArrayBufferLike>' is not assignable to type 'string | BufferSource'.
