@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { Calendar, ChevronDown, ChevronRight, Bell, LayoutGrid, Newspaper, Users, Settings, LogOut, ArrowLeft, Plus, Folder, BookOpen, Megaphone, X, Check, Trash2, Clock, Loader2, Package, ClipboardList, Building2, Wallet, Home, Menu, FileText, RefreshCw, HardDrive, ShieldCheck, Eye, KeyRound, SmilePlus } from 'lucide-react';
 import { OrgIcon } from './OrgIcon';
 import { OrgSwitchDropdown } from './OrgSwitchDropdown';
@@ -9,6 +9,7 @@ import { FiscalYearNotice } from './FiscalYearNotice';
 import { SharedCalendar } from './SharedCalendar';
 import { Settings as SettingsComponent } from './Settings';
 import { MemberManagement } from './MemberManagement';
+import { resolveNotificationLink, takeNotificationTapFor, NOTIFICATION_TAP_EVENT, type NotificationTap } from '../utils/notificationTarget';
 import { Board } from './Board';
 import { Notifications, NotificationBadge, type Notification } from './Notifications';
 import { ProjectManagement } from './ProjectManagement';
@@ -71,8 +72,6 @@ interface DashboardProps {
   onLeftOrganization?: (organizationId: string) => void;
   /** 管理者設定で団体名を変えたあとに呼ぶ */
   onOrganizationRenamed?: (organizationId: string, name: string) => void;
-  pendingNotificationLink?: string | null;
-  onClearPendingNotificationLink?: () => void;
 }
 
 // 全体通知の絵文字リアクション（記名）。
@@ -108,8 +107,6 @@ export function Dashboard({
   onOrganizationJoined,
   onLeftOrganization,
   onOrganizationRenamed,
-  pendingNotificationLink,
-  onClearPendingNotificationLink
 }: DashboardProps) {
   // 退出・削除した団体を一覧から外して団体選択へ戻る (古い呼び出し元では従来どおり画面だけ戻す)
   const handleLeftOrganization = () => {
@@ -202,6 +199,14 @@ export function Dashboard({
   const [initialSurveyId, setInitialSurveyId] = useState<string | null>(null);
   // 通知から開く日程調整
   const [initialSchedulePollId, setInitialSchedulePollId] = useState<string | null>(null);
+  // 通知から開くメンバーのプロフィール・予定・案件・マニュアル・予算項目・収入報告・全体通知
+  const [initialMember, setInitialMember] = useState<{ id: string; name: string } | null>(null);
+  const [initialEventId, setInitialEventId] = useState<string | null>(null);
+  const [initialProjectId, setInitialProjectId] = useState<string | null>(null);
+  const [initialManualId, setInitialManualId] = useState<string | null>(null);
+  const [initialBudgetId, setInitialBudgetId] = useState<string | null>(null);
+  const [initialIncomeId, setInitialIncomeId] = useState<string | null>(null);
+  const [pendingAnnouncementId, setPendingAnnouncementId] = useState<string | null>(null);
   // Google認証: 通知から開いたときの最初のタブ
   const [googleAuthTab, setGoogleAuthTab] = useState<GoogleAuthTab | undefined>(undefined);
   // Google認証が設定済みか (管理者以外は、未設定ならホーム・メニューに出さない)。端末に覚えて最初の表示に使う
@@ -375,57 +380,121 @@ export function Dashboard({
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // プッシュ通知クリック時のナビゲーション処理
-  const handleNotificationNavigation = useCallback((link: string) => {
+  // 通知をタップしたとき (通知一覧・アプリの通知・ブラウザの通知・LINE のリンク) の画面遷移。
+  // link は utils/notificationTarget.ts の resolveNotificationLink が決めた行き先
+  const membersRef = useRef<{ id: string; name: string }[]>([]);
+  const handleNotificationNavigation = useCallback((link: string, tap?: NotificationTap) => {
     // PC で重ねて出している議事録・部門別メンバーを閉じる(行き先が隠れないように)
     closeHomeOverlays();
-    if (link.startsWith('board:')) {
-      const targetId = link.replace('board:', '');
-      setBoardInitialPostId(targetId);
-      setActiveTab('board');
-    } else if (link === 'board') {
-      setActiveTab('board');
-    } else if (link === 'todo') {
-      // Todoリストは廃止。タスク関連通知はプロジェクト管理へ遷移
-      setActiveTab('projects');
-    } else if (link === 'calendar') {
-      setActiveTab('calendar');
-    } else if (link === 'members') {
-      setActiveTabState('more');
-      setMoreSubView('members');
-    } else if (link === 'accounting') {
-      setActiveTabState('more');
-      setMoreSubView('accounting');
-    } else if (link.startsWith('accounting:')) {
-      const expenseId = link.replace('accounting:', '');
-      setInitialExpenseId(expenseId);
-      setActiveTabState('more');
-      setMoreSubView('accounting');
-    } else if (link.startsWith('survey:')) {
-      const surveyId = link.replace('survey:', '');
-      setInitialSurveyId(surveyId);
-      setActiveTabState('more');
-      setMoreSubView('survey');
-    } else if (link === 'drive' || link.startsWith('drive:')) {
-      // Drive の新着ファイルの通知。アプリ版では Drive を出さない
-      if (!isNativeApp()) {
-        setDriveInitialItem(link.startsWith('drive:') ? link.slice('drive:'.length) : null);
-        setActiveTabState('more');
-        setMoreSubView('drive');
+    const colon = link.indexOf(':');
+    const kind = colon >= 0 ? link.slice(0, colon) : link;
+    const arg = colon >= 0 ? link.slice(colon + 1) : '';
+    const openSub = (sub: MoreSubView) => { setActiveTabState('more'); setMoreSubView(sub); };
+    switch (kind) {
+      case 'home':
+        setActiveTab('home');
+        break;
+      case 'board':
+        if (arg) setBoardInitialPostId(arg);
+        setActiveTab('board');
+        break;
+      case 'calendar':
+        setActiveTab('calendar');
+        break;
+      case 'event':
+        if (arg) setInitialEventId(arg);
+        setActiveTab('calendar');
+        break;
+      case 'projects':
+      case 'todo':
+        setActiveTab('projects');
+        break;
+      case 'project':
+        if (arg) setInitialProjectId(arg);
+        setActiveTab('projects');
+        break;
+      case 'task':
+        // タスクの詳細は案件の画面の上に開く (取得済みなら即、無ければタスク1件だけ取って開く)
+        if (arg) { setSelectedTaskId(arg); setSelectedProjectId(null); }
+        setActiveTab('projects');
+        break;
+      case 'members':
+        openSub('members');
+        break;
+      case 'member': {
+        const id = arg === 'me' || !arg ? userId : arg;
+        const known = membersRef.current.find(m => m.id === id);
+        const name = known?.name || (id === userId ? userName : (tap?.senderName || ''));
+        setInitialMember({ id, name });
+        openSub('members');
+        break;
       }
-    } else if (link.startsWith('schedulePoll:')) {
-      setInitialSchedulePollId(link.replace('schedulePoll:', ''));
-      setActiveTabState('more');
-      setMoreSubView('schedule');
-    } else if (link === 'projects') {
-      setActiveTab('projects');
-    } else if (link === 'googleAuth' || link.startsWith('googleAuth:')) {
-      const t = link.split(':')[1];
-      setGoogleAuthTab(t === 'records' || t === 'roster' ? t : undefined);
-      setActiveTabState('more');
-      setMoreSubView('googleAuth');
+      case 'accounting':
+        if (arg) setInitialExpenseId(arg);
+        openSub('accounting');
+        break;
+      case 'budget':
+        if (arg) setInitialBudgetId(arg);
+        openSub('accounting');
+        break;
+      case 'income':
+        if (arg) setInitialIncomeId(arg);
+        openSub('accounting');
+        break;
+      case 'survey':
+        if (arg) setInitialSurveyId(arg);
+        openSub('survey');
+        break;
+      case 'schedulePoll':
+      case 'schedule':
+        if (arg) setInitialSchedulePollId(arg);
+        openSub('schedule');
+        break;
+      case 'manual':
+        if (arg) setInitialManualId(arg);
+        openSub('manual');
+        break;
+      case 'drive':
+        // Drive の新着ファイルの通知。アプリ版では Drive を出さない
+        if (!isNativeApp()) {
+          setDriveInitialItem(arg || null);
+          openSub('drive');
+        }
+        break;
+      case 'googleAuth':
+        setGoogleAuthTab(arg === 'records' || arg === 'roster' ? arg : undefined);
+        openSub('googleAuth');
+        break;
+      case 'settings':
+        if (arg === 'profile') setSettingsStartPage('profile');
+        openSub('settings');
+        break;
+      case 'minutes':
+        openHomeOverlay('meetingMinutes');
+        break;
+      case 'announcement':
+        // 全体通知はホームの一覧から詳細を開く (一覧に無ければ取り直してから開く)
+        setActiveTab('home');
+        if (arg) setPendingAnnouncementId(arg);
+        break;
+      default:
+        break;
     }
-  }, [setActiveTab, setMoreSubView]);
+  }, [setActiveTab, setMoreSubView, closeHomeOverlays, openHomeOverlay, userId, userName]);
+
+  // 預けられた通知のタップ (utils/notificationTarget.ts) を開く。
+  // 団体の画面が出来た最初の描画の前 (useLayoutEffect) に開き、ホームを一度出してから移る遅れをなくす
+  const openQueuedNotificationTap = useCallback(() => {
+    const tap = takeNotificationTapFor(organizationId);
+    if (!tap) return;
+    const link = resolveNotificationLink(tap);
+    if (link) handleNotificationNavigation(link, tap);
+  }, [organizationId, handleNotificationNavigation]);
+  useLayoutEffect(() => {
+    openQueuedNotificationTap();
+    window.addEventListener(NOTIFICATION_TAP_EVENT, openQueuedNotificationTap);
+    return () => window.removeEventListener(NOTIFICATION_TAP_EVENT, openQueuedNotificationTap);
+  }, [openQueuedNotificationTap]);
 
   // Google認証を離れたら、通知から開いたときのタブを忘れる (次に普通に開いたら「ログイン」から)
   useEffect(() => {
@@ -463,14 +532,6 @@ export function Dashboard({
     } catch { /* 保存できない環境では何もしない */ }
   }, []);
 
-  // App.tsxから渡されたpendingNotificationLinkを処理
-  useEffect(() => {
-    if (pendingNotificationLink) {
-      handleNotificationNavigation(pendingNotificationLink);
-      onClearPendingNotificationLink?.();
-    }
-  }, [pendingNotificationLink, handleNotificationNavigation, onClearPendingNotificationLink]);
-
   // タスクへのナビゲーションハンドラ（プロジェクトのタスク詳細を開く）
   // タブは切り替えず、ProjectManagement の詳細モーダル（body直下にportalで
   // 全画面表示）をカレンダーの上にオーバーレイ表示する。これにより「戻る」で
@@ -489,6 +550,7 @@ export function Dashboard({
   // メンバー情報
   interface Member { id: string; name: string; role?: string; position?: string; }
   const [members, setMembers] = useState<Member[]>([]);
+  membersRef.current = members;
 
   // メンバー一覧は団体を開いたときに一度取るだけだったため、新しいメンバーが加入しても
   // アプリを開き直すまでスケジュールの参加者などに出なかった。次のときにも取り直す:
@@ -745,7 +807,7 @@ export function Dashboard({
       setNotifications((data || []).map((n: any) => ({
         id: n.id, type: n.type, title: n.title, description: n.message,
         timestamp: new Date(n.created_at), read: n.is_read, sender: n.sender_name,
-        link: n.link, relatedId: n.related_id,
+        link: n.link, relatedId: n.related_id, senderId: n.sender_id,
       })));
     } catch (error) {
       console.error('Failed to fetch notifications:', error);
@@ -1311,6 +1373,30 @@ export function Dashboard({
     }
   };
 
+  // 通知から開く全体通知: 一覧にあればすぐ開く。無ければ (届いたばかり・承認待ち) 1回だけ取り直して開く
+  const announcementRetryRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingAnnouncementId) return;
+    const found = announcements.find(a => a.id === pendingAnnouncementId);
+    if (found) {
+      setPendingAnnouncementId(null);
+      announcementRetryRef.current = null;
+      handleOpenAnnouncementDetail(found);
+      return;
+    }
+    if (announcementsLoading) return;
+    if (announcementRetryRef.current === pendingAnnouncementId) {
+      // 取り直しても無い (取り消された・見る権限が無い) ときは、ホームのままにする
+      setPendingAnnouncementId(null);
+      announcementRetryRef.current = null;
+      return;
+    }
+    announcementRetryRef.current = pendingAnnouncementId;
+    setAnnouncementsLoading(true);
+    fetchAnnouncements(currentUserRole === 'admin', { silent: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAnnouncementId, announcements, announcementsLoading]);
+
   const handleLogoutClick = () => setShowLogoutConfirm(true);
   const handleConfirmLogout = () => { setShowLogoutConfirm(false); onLogout(); };
   const handleCancelLogout = () => setShowLogoutConfirm(false);
@@ -1458,7 +1544,11 @@ export function Dashboard({
   };
 
   const handleNotificationClick = (notification: Notification) => {
-    if (notification.link) handleNotificationNavigation(notification.link);
+    const link = resolveNotificationLink({
+      link: notification.link, type: notification.type, relatedId: notification.relatedId,
+      senderId: notification.senderId, senderName: notification.sender,
+    });
+    if (link) handleNotificationNavigation(link, { senderName: notification.sender });
     setShowNotifications(false);
   };
 
@@ -1857,6 +1947,8 @@ export function Dashboard({
               initialShowTasks={showTasksOnCalendar}
               onShowTasksChange={setShowTasksOnCalendar}
               onModalOpenChange={setInCalendarModal}
+              initialEventId={initialEventId}
+              onInitialEventHandled={() => setInitialEventId(null)}
               isActive={activeTab === 'calendar' && !showMeetingMinutes && !showDeptMembers}
             />
           </div>
@@ -1877,6 +1969,8 @@ export function Dashboard({
               initialSelectedTaskId={selectedTaskId || undefined}
               initialSelectedProjectId={selectedProjectId || undefined}
               onClearSelection={handleClearTaskSelection}
+              initialOpenProjectId={initialProjectId}
+              onInitialOpenProjectHandled={() => setInitialProjectId(null)}
               unreadTaskNotifications={notifications
                 .filter(n => !n.read && (n.type === 'task_assigned' || n.type === 'task_comment') && n.relatedId)
                 .map(n => ({ notificationId: n.id, relatedId: n.relatedId! }))}
@@ -2278,6 +2372,10 @@ export function Dashboard({
             onModalOpenChange={setInAccountingSub}
             initialExpenseId={initialExpenseId}
             onInitialExpenseHandled={() => setInitialExpenseId(null)}
+            initialBudgetId={initialBudgetId}
+            onInitialBudgetHandled={() => setInitialBudgetId(null)}
+            initialIncomeId={initialIncomeId}
+            onInitialIncomeHandled={() => setInitialIncomeId(null)}
           />
           )}
         </div>
@@ -2327,6 +2425,8 @@ export function Dashboard({
               currentUserId={userId}
               currentUserRole={currentUserRole}
               onModalOpenChange={setInManualModal}
+              initialManualId={initialManualId}
+              onInitialManualHandled={() => setInitialManualId(null)}
             />
         </div>
       )}
@@ -2399,6 +2499,8 @@ export function Dashboard({
             isActive={!showMeetingMinutes && !showDeptMembers}
             fiscal={fiscal}
             onOpenInvite={() => { setAdminStartPage('invite'); setMoreSubView('adminSettings'); }}
+            initialMember={initialMember}
+            onInitialMemberHandled={() => setInitialMember(null)}
           />
         </div>
       )}

@@ -62,6 +62,9 @@ interface MemberManagementProps {
   fiscal?: FiscalYearState | null;
   /** 管理者: 管理者設定の「参加と招待」を開く */
   onOpenInvite?: () => void;
+  /** 通知から開くメンバー (このメンバーのプロフィールを最初から出す) */
+  initialMember?: { id: string; name: string } | null;
+  onInitialMemberHandled?: () => void;
 }
 
 export function MemberManagement({
@@ -76,6 +79,8 @@ export function MemberManagement({
   onOpenInvite,
   isActive = true,
   fiscal,
+  initialMember,
+  onInitialMemberHandled,
 }: MemberManagementProps) {
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -195,6 +200,22 @@ export function MemberManagement({
   const selectMember = (m: { id: string; name: string; profileImageUrl?: string | null }) => {
     if (selectedMember) setSelectedMember(m); else openMemberDetail(m);
   };
+  // 通知から開いたとき: 一覧の読み込みを待たずにプロフィールを出す (名前・写真は分かり次第埋める)
+  useEffect(() => {
+    if (!initialMember?.id) return;
+    const full = members.find(m => m.id === initialMember.id);
+    openMemberDetail({ id: initialMember.id, name: full?.name || initialMember.name, profileImageUrl: full?.profileImageUrl });
+    onInitialMemberHandled?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialMember?.id]);
+  useEffect(() => {
+    if (!selectedMember) return;
+    const full = members.find(m => m.id === selectedMember.id);
+    if (full && ((!selectedMember.name && full.name) || (!selectedMember.profileImageUrl && full.profileImageUrl))) {
+      setSelectedMember({ id: full.id, name: full.name, profileImageUrl: full.profileImageUrl });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [members]);
   // 詳細→一覧に戻ったら、開く前のスクロール位置へ復元する。
   useLayoutEffect(() => {
     if (selectedMember) return;

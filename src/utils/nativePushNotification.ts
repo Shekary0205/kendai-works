@@ -10,6 +10,7 @@ import { Capacitor } from '@capacitor/core';
 import { PushNotifications, PushNotificationSchema, ActionPerformed, Token } from '@capacitor/push-notifications';
 import { createClient } from './supabase/client';
 import { projectId } from './supabase/info';
+import { queueNotificationTap } from './notificationTarget';
 
 /**
  * Capacitorネイティブ環境で動作しているかチェック
@@ -86,29 +87,17 @@ export async function setupNativePushListeners(): Promise<void> {
       console.log('[Native Push] Notification received (foreground):', notification);
     });
 
-    // 通知タップ時：ディープリンク処理
-    // sessionStorage に保存して、App.tsx が確実に読み取れるようにする
-    // （React マウントとリスナー登録のタイミング問題を回避）
+    // 通知タップ時: 開く画面を預ける (utils/notificationTarget.ts)。
+    // アプリが閉じていたときは画面が出来る前に届くので、預けておき、団体の画面が出来たときに開く
     PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
-      console.log('[Native Push] Notification tapped:', JSON.stringify(action.notification));
-      const data = action.notification.data || {};
-      if (data?.link) {
-        try {
-          // sessionStorage に格納（React マウント後に必ず読まれる）
-          sessionStorage.setItem('pendingNotification', JSON.stringify({
-            link: data.link,
-            organizationId: data.organizationId || null,
-            timestamp: Date.now(),
-          }));
-        } catch (e) {
-          console.warn('[Native Push] Failed to save pending notification:', e);
-        }
-
-        // 既にReactが起動済みならイベントも発火（即時処理用）
-        try {
-          window.dispatchEvent(new CustomEvent('native-push-navigate', { detail: data }));
-        } catch {}
-      }
+      const data = (action.notification.data || {}) as Record<string, unknown>;
+      queueNotificationTap({
+        link: data.link as string,
+        type: data.type as string,
+        relatedId: data.relatedId as string,
+        senderId: data.senderId as string,
+        organizationId: data.organizationId as string,
+      });
     });
 
     // userId がセットされている＆権限が granted なら register を発火

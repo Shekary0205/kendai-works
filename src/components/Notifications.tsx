@@ -7,7 +7,8 @@ import { usePcLayout } from '../hooks/usePcLayout';
 
 export interface Notification {
   id: string;
-  type: 'chat_message' | 'task_assigned' | 'task_comment' | 'message' | 'comment' | 'schedule' | 'member' | 'task' | 'survey' | 'mention';
+  /** サーバーの通知の種類 (board_post / expense_submitted / new_member など) */
+  type: string;
   title: string;
   description: string;
   timestamp: Date;
@@ -15,6 +16,7 @@ export interface Notification {
   sender?: string;
   link?: string;
   relatedId?: string;
+  senderId?: string;
 }
 
 interface NotificationsProps {

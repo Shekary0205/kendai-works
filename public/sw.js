@@ -250,6 +250,10 @@ self.addEventListener('notificationclick', function(event) {
         if (notificationData.organizationId) {
           openUrl.searchParams.set('notificationOrgId', notificationData.organizationId);
         }
+        // 開く画面は種類・関係する ID・送った人から決める (src/utils/notificationTarget.ts)
+        if (notificationData.type) openUrl.searchParams.set('nt', notificationData.type);
+        if (notificationData.relatedId) openUrl.searchParams.set('nr', notificationData.relatedId);
+        if (notificationData.senderId) openUrl.searchParams.set('ns', notificationData.senderId);
         if (clients.openWindow) {
           return clients.openWindow(openUrl.toString());
         }

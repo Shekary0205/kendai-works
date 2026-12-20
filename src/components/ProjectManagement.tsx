@@ -114,6 +114,9 @@ interface ProjectManagementProps {
   onOpenFiscalYear?: () => void;
   /** 案件の画面がいま表に出ているか。PC 版で別の機能へ移ったとき、開いていた案件の画面を重ねたままにしないために使う */
   isActive?: boolean;
+  /** 通知から開く案件 (この案件の画面を出す) */
+  initialOpenProjectId?: string | null;
+  onInitialOpenProjectHandled?: () => void;
 }
 
 
@@ -146,6 +149,8 @@ export function ProjectManagement({
   fiscal,
   onOpenFiscalYear,
   isActive = true,
+  initialOpenProjectId,
+  onInitialOpenProjectHandled,
 }: ProjectManagementProps) {
   // 幅 1024px 以上では、案件を開いた画面を左メニューと上のバーの内側に収める
   const isPc = usePcLayout();
@@ -318,7 +323,10 @@ export function ProjectManagement({
     if (openedTaskRef.current === tid) return;
 
     // 1) 取得済み/キャッシュ済みの projects から探して即オープン
-    const cachedProject = pid ? projects.find(p => p.id === pid) : undefined;
+    // 案件が分からない (通知から開いた) ときは、手元の全案件からタスクを探す
+    const cachedProject = pid
+      ? projects.find(p => p.id === pid)
+      : projects.find(p => p.tasks?.some(t => t.id === tid));
     const cachedTask = cachedProject?.tasks.find(t => t.id === tid);
     if (cachedProject && cachedTask) {
       openedTaskRef.current = tid;
@@ -360,6 +368,20 @@ export function ProjectManagement({
     })();
     return () => { cancelled = true; };
   }, [initialSelectedTaskId, initialSelectedProjectId, projects, organizationId]);
+
+  // 通知から開く案件: 一覧 (端末の控え) にあればすぐ開く。届いたばかりで無ければ、取り直した一覧に出たところで開く
+  useEffect(() => {
+    if (!initialOpenProjectId) return;
+    if (projects.some(p => p.id === initialOpenProjectId)) {
+      setOpenProjectId(initialOpenProjectId);
+      onInitialOpenProjectHandled?.();
+      return;
+    }
+    // 取り直しても出てこない (消された・別の年度) ときは、15秒であきらめて一覧のままにする
+    const timer = setTimeout(() => onInitialOpenProjectHandled?.(), 15000);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialOpenProjectId, projects]);
 
   // プロジェクト作成
   const createProject = async (projectData: {

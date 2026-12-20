@@ -10,6 +10,8 @@
  * 移った先の画面 (App.tsx) が招待を読み取り、URL を / に戻す。
  */
 
+import { parseOpenUrl, queueNotificationTap } from './notificationTarget';
+
 /** 起動時の URL は同じ起動のあいだ何度読んでも同じものが返るので、1回移ったら覚えておく (読み込み直しの繰り返しを防ぐ) */
 const HANDLED_KEY = 'kw-handled-launch-url';
 
@@ -37,6 +39,9 @@ export async function setupAppLinkListeners(): Promise<boolean> {
   App.addListener('appUrlOpen', ({ url }) => {
     const target = appLinkTarget(url);
     if (!target) return;
+    // 通知のリンク (/open/) は読み込み直さずに、その場で画面を開く (読み込み直すと1秒ほどかかる)
+    const tap = parseOpenUrl(target);
+    if (tap) { queueNotificationTap(tap); return; }
     try { sessionStorage.setItem(HANDLED_KEY, url); } catch { /* noop */ }
     window.location.href = target;
   }).catch(() => {});
@@ -54,6 +59,9 @@ export async function setupAppLinkListeners(): Promise<boolean> {
     const target = appLinkTarget(url);
     if (!target) return false;
     try { sessionStorage.setItem(HANDLED_KEY, url); } catch { /* noop */ }
+    // 通知のリンク (/open/) で起動したときは、読み込み直さずに預けて、そのまま描く
+    const tap = parseOpenUrl(target);
+    if (tap) { queueNotificationTap(tap); return false; }
     window.location.replace(target);
     return true;
   } catch { /* 取れなければ、ふだんどおり起動する */ }
